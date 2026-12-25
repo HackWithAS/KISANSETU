@@ -1,0 +1,7 @@
+# New developer artifacts; existing tracked dependency files are unchanged.
+node_modules/
+firebase-debug.log
+firebase-debug.*.log
+.env
+.env.*
+!.env.example

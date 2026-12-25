@@ -37,7 +37,7 @@ A Government deactivation sets `govStatus` to `inactive` and forces `status` to 
 
 ## Privileged functions
 
-`functions/index.js` contains:
+`functions/Index.js` contains:
 
 - `registerCenter`
 - `govSetCenterStatus`
@@ -70,6 +70,6 @@ App Check is defense-in-depth. Firestore Rules and server authorization remain m
 - `firebase.json`
 - `.firebaserc`
 - `functions/package.json`
-- `functions/index.js`
+- `functions/Index.js`
 
 Never commit service-account JSON or private keys. The Government bootstrap script must be run only from a trusted administrative machine using Application Default Credentials.
