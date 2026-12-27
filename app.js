@@ -11,17 +11,49 @@ import {
 import * as locationAdapter from "./data/locationAdapter.js";
 import * as cropsAdapter from "./data/cropsAdapter.js";
 
-/* Both data adapters fetch their JSON once, in parallel, right away.
-   Local static files resolve near-instantly, but if a screen that needs
-   them (signup step 2/3, the Google first-time profile, center
-   registration) is somehow reached before they land, it renders a brief
-   loading note and repaints itself the moment this resolves — never a
-   silent empty state pretending the data doesn't exist. */
-Promise.all([locationAdapter.ready(), cropsAdapter.ready()]).then(() => {
-  const onDataScreen = store.screen === "signup" || store.screen === "googleComplete"
-    || (store.screen === "gov" && store.govTab === "register");
-  if (onDataScreen) paintScreen();
-}).catch(() => {});
+/* Each reference file settles independently. Only repopulate its own
+   placeholder, leaving unrelated fields and selections untouched. */
+loadReferenceData("location");
+loadReferenceData("crops");
+
+function referenceAdapter(kind) {
+  return kind === "location" ? locationAdapter : cropsAdapter;
+}
+function loadReferenceData(kind) {
+  return referenceAdapter(kind).ready().then(
+    () => refreshReferencePlaceholder(kind),
+    () => refreshReferencePlaceholder(kind)
+  );
+}
+function referencePendingHtml(kind) {
+  const failed = referenceAdapter(kind).hasFailed();
+  return `<div data-reference-pending="${kind}">
+    <p class="tiny muted" role="status">${t(failed ? "reference_load_failed" : "loading")}</p>
+    ${failed ? `<button type="button" class="link-btn" data-reference-retry="${kind}">${t("reference_retry")}</button>` : ""}
+  </div>`;
+}
+function refreshReferencePlaceholder(kind) {
+  const marker = document.querySelector(`[data-reference-pending="${kind}"]`);
+  if (!marker) return; // the user navigated elsewhere, or it already loaded
+  const d = store.screen === "signup" ? store.signupData :
+    store.screen === "googleComplete" ? store.googleData :
+    store.screen === "gov" && store.govTab === "register" ? store.centerRegisterData : null;
+  if (!d || store.demoActive) return;
+  marker.outerHTML = kind === "location" ? locationStepHtml(d) : cropsStepHtml(d.crops || []);
+  wireReferenceRetry(kind);
+}
+function wireReferenceRetry(kind) {
+  const button = document.querySelector(`[data-reference-retry="${kind}"]`);
+  if (!button) return;
+  button.onclick = () => {
+    button.disabled = true;
+    button.textContent = t("loading");
+    loadReferenceData(kind);
+    // ready() clears the old failure state; replace the retry button with
+    // the pending status immediately, including for a cached in-flight load.
+    refreshReferencePlaceholder(kind);
+  };
+}
 
 /* ============================== icons ============================== */
 const ICONS = {
@@ -77,6 +109,7 @@ const I18N = {
     full_name: "पूरा नाम", state: "राज्य", district: "ज़िला", block: "ब्लॉक", village: "गाँव",
     select_state: "राज्य चुनें", select_district: "ज़िला चुनें", select_block: "ब्लॉक चुनें", select_village: "गाँव चुनें",
     location_data_pending: "इस ज़िले/ब्लॉक के लिए डेटा अभी जोड़ा जाना बाकी है", loading: "लोड हो रहा है…",
+    reference_load_failed: "सूची लोड नहीं हो सकी। फिर कोशिश करें।", reference_retry: "फिर कोशिश करें",
     main_crops: "मुख्य फ़सलें", main_crops_hint: "एक या अधिक फ़सलें चुनें", accept_terms: "मैं नियम व शर्तें स्वीकार करता/करती हूँ",
     signup_step1: "मूल जानकारी", signup_step2: "स्थान", signup_step3: "मुख्य फ़सलें", signup_step4: "सत्यापन",
     continue_with_google: "Google से जारी रखें", or_divider: "या",
@@ -230,6 +263,7 @@ const I18N = {
     full_name: "Full name", state: "State", district: "District", block: "Block", village: "Village",
     select_state: "Select state", select_district: "Select district", select_block: "Select block", select_village: "Select village",
     location_data_pending: "Data for this district/block hasn't been added yet", loading: "Loading…",
+    reference_load_failed: "The list could not be loaded. Please try again.", reference_retry: "Try again",
     main_crops: "Main crops", main_crops_hint: "Choose one or more crops", accept_terms: "I accept the terms and conditions",
     signup_step1: "Basic details", signup_step2: "Location", signup_step3: "Main crops", signup_step4: "Verification",
     continue_with_google: "Continue with Google", or_divider: "or",
@@ -810,7 +844,7 @@ function locationSelectHtml(name, label, options, value, disabled) {
     </select></div>`;
 }
 function locationStepHtml(d) {
-  if (!locationAdapter.isReady()) return `<p class="tiny muted">${t("loading")}</p>`;
+  if (!locationAdapter.isReady()) return referencePendingHtml("location");
   const states = locationAdapter.getStates();
   const districts = districtsFor(d.stateCode);
   const blocks = districts.length ? blocksFor(d.districtCode) : [];
@@ -861,14 +895,16 @@ function wireLocationShareButton(d, onDone) {
   });
 }
 function wireLocationSelects(root, onChange) {
-  root.querySelectorAll("[data-loc-level]").forEach((sel) => {
-    sel.addEventListener("change", () => onChange(sel.dataset.locLevel, sel.value));
+  // Bind to the stable form so controls arriving after a retry are handled.
+  root.addEventListener("change", (event) => {
+    const sel = event.target;
+    if (sel.matches("[data-loc-level]")) onChange(sel.dataset.locLevel, sel.value);
   });
 }
 
 /* ---- main crops multi-select, grouped by category from crops.json ---- */
 function cropsStepHtml(selected) {
-  if (!cropsAdapter.isReady()) return `<p class="tiny muted">${t("loading")}</p>`;
+  if (!cropsAdapter.isReady()) return referencePendingHtml("crops");
   const groups = cropsAdapter.getCropsByCategory();
   return `<p class="tiny muted mb-1">${t("main_crops_hint")}</p>
     ${groups.map((g) => `
@@ -3288,7 +3324,7 @@ function wireGovRegister() {
   // browser live-location permission on the Center's behalf. (The
   // Center shares its own live location itself, from its own
   // dashboard — see wireCenterShareLocation.)
-  wireLocationSelects(document, (level, value) => {
+  wireLocationSelects(form, (level, value) => {
     const d = store.centerRegisterData;
     if (level === "state") { d.stateCode = value; d.districtCode = null; d.blockCode = null; d.villageCode = null; }
     else if (level === "district") { d.districtCode = value; d.blockCode = null; d.villageCode = null; }
@@ -3306,6 +3342,10 @@ function wireGovRegister() {
     e.preventDefault();
     const f = form;
     clearFormErrors(f);
+    if (!locationAdapter.isReady() || !cropsAdapter.isReady()) {
+      showAuthError(f, t(locationAdapter.hasFailed() || cropsAdapter.hasFailed() ? "reference_load_failed" : "loading"));
+      return;
+    }
     const centerCode = f.centerCode.value.trim().toUpperCase();
     const mobile = f.mobile.value.trim();
     const adminId = f.adminId.value.trim().toLowerCase();
@@ -3786,6 +3826,8 @@ function paintScreen() {
 function mount() { paintScreen(); if (["farmer", "center", "gov"].includes(store.screen)) attachRoleListeners(); }
 
 function wireScreen() {
+  wireReferenceRetry("location");
+  wireReferenceRetry("crops");
   document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
   if (store.demoActive) { wireDemoShell(); return; }
   if (store.screen === "login") {
@@ -3804,7 +3846,7 @@ function wireScreen() {
     const form = document.getElementById("signup-form");
     if (form) { form.addEventListener("submit", signupNext); wirePasswordToggles(form); }
     if (store.signupStep === 2) {
-      wireLocationSelects(document, (level, value) => {
+      wireLocationSelects(form, (level, value) => {
         const d = store.signupData;
         if (level === "state") { d.stateCode = value; d.districtCode = null; d.blockCode = null; d.villageCode = null; }
         else if (level === "district") { d.districtCode = value; d.blockCode = null; d.villageCode = null; }
@@ -3828,7 +3870,7 @@ function wireScreen() {
     const form = document.getElementById("google-complete-form");
     if (form) form.addEventListener("submit", googleCompleteNext);
     if (store.googleStep === 2) {
-      wireLocationSelects(document, (level, value) => {
+      wireLocationSelects(form, (level, value) => {
         const d = store.googleData;
         if (level === "state") { d.stateCode = value; d.districtCode = null; d.blockCode = null; d.villageCode = null; }
         else if (level === "district") { d.districtCode = value; d.blockCode = null; d.villageCode = null; }

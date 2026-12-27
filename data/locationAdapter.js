@@ -8,32 +8,54 @@
    later (a Firestore collection, an API call) without changing any UI.
 
    locations.json is explicitly a SOURCE_REFERENCE_ONLY contract file: it
-   ships one clearly-labelled development sample (Uttar Pradesh →
-   Bareilly → its blocks) and an empty village list, not a full India
-   dataset. This adapter surfaces exactly that and nothing more — it does
-   not invent additional states, districts, blocks or villages. Until a
-   verified LGD import replaces development_sample with real coverage,
-   Bareilly's blocks are the only selectable location below the state
-   level, and villages are empty everywhere (see locations.json's own
-   integration_notes).
+   ships clearly-labelled development samples (Uttar Pradesh district and
+   block records) and empty village lists, not a full India dataset. This
+   adapter surfaces exactly that and nothing more — it does not invent
+   additional states, districts, blocks or villages. Villages are empty
+   until verified records are imported (see integration_notes).
 */
 
 let raw = null;
 let loadPromise = null;
+let failed = false;
+
+function validData(json) {
+  const state = json && json.development_sample && json.development_sample.state;
+  const validRow = (row) => row && typeof row.code === "string" && row.code.trim() &&
+    typeof row.name_en === "string" && row.name_en.trim() &&
+    (row.name_local == null || typeof row.name_local === "string");
+  if (!validRow(state)) return false;
+  const districts = state.districts != null ? state.districts : (state.district ? [state.district] : []);
+  return Array.isArray(districts) && districts.every((d) => validRow(d) &&
+    (d.blocks == null || (Array.isArray(d.blocks) && d.blocks.every(validRow))));
+}
 
 function load() {
   if (loadPromise) return loadPromise;
-  loadPromise = fetch("./data/locations.json")
-    .then((r) => r.json())
-    .then((json) => { raw = json; return json; })
-    .catch((err) => { raw = null; throw err; });
+  failed = false;
+  loadPromise = Promise.resolve()
+    .then(() => fetch("./data/locations.json"))
+    .then((r) => {
+      if (!r.ok) throw new Error("Reference data request failed");
+      return r.json();
+    })
+    .then((json) => {
+      if (!validData(json)) throw new Error("Invalid reference data");
+      raw = json;
+      return json;
+    })
+    .catch((err) => {
+      raw = null;
+      failed = true;
+      loadPromise = null;
+      throw err;
+    });
   return loadPromise;
 }
 
-/** Resolves once locations.json has been fetched and parsed. Call and
- *  await/​.then this before relying on the getters below returning data. */
 export function ready() { return load(); }
 export function isReady() { return raw !== null; }
+export function hasFailed() { return failed; }
 
 function sampleState() { return raw && raw.development_sample ? raw.development_sample.state : null; }
 

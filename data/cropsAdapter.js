@@ -4,18 +4,49 @@
 
 let raw = null;
 let loadPromise = null;
+let failed = false;
+
+function validData(json) {
+  const rows = json && json.crops;
+  if (!Array.isArray(rows) || !rows.length) return false;
+  const ids = new Set();
+  return rows.every((c) => {
+    if (!c || typeof c.id !== "string" || !c.id.trim() ||
+        typeof c.name_en !== "string" || !c.name_en.trim() ||
+        typeof c.name_hi !== "string" || !c.name_hi.trim() ||
+        (c.category != null && typeof c.category !== "string") ||
+        ids.has(c.id)) return false;
+    ids.add(c.id);
+    return true;
+  });
+}
 
 function load() {
   if (loadPromise) return loadPromise;
-  loadPromise = fetch("./data/crops.json")
-    .then((r) => r.json())
-    .then((json) => { raw = json; return json; })
-    .catch((err) => { raw = null; throw err; });
+  failed = false;
+  loadPromise = Promise.resolve()
+    .then(() => fetch("./data/crops.json"))
+    .then((r) => {
+      if (!r.ok) throw new Error("Reference data request failed");
+      return r.json();
+    })
+    .then((json) => {
+      if (!validData(json)) throw new Error("Invalid reference data");
+      raw = json;
+      return json;
+    })
+    .catch((err) => {
+      raw = null;
+      failed = true;
+      loadPromise = null;
+      throw err;
+    });
   return loadPromise;
 }
 
 export function ready() { return load(); }
 export function isReady() { return raw !== null; }
+export function hasFailed() { return failed; }
 
 /** Flat list shaped { code, name, nameHi, category }, in crops.json's own order. */
 export function getCrops() {
