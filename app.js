@@ -2482,23 +2482,32 @@ async function openAddLocalPurchase() {
       };
       box.addEventListener("input", recompute);
       let lookupTimer = null;
+      let lookupGeneration = 0;
       const mobileInput = box.querySelector("#lp-mobile");
       const statusEl = box.querySelector("#lp-link-status");
       const nameInput = box.querySelector("#lp-farmer");
       mobileInput.addEventListener("input", () => {
+        const generation = ++lookupGeneration;
+        // Clear only a name supplied by a prior lookup; preserve manual names.
+        if (linkedFarmer) nameInput.value = "";
         linkedFarmer = null;
         statusEl.textContent = "";
         nameInput.readOnly = false;
         clearTimeout(lookupTimer);
         const mobile = mobileInput.value.trim();
         if (!/^[6-9]\d{9}$/.test(mobile)) return;
+        const isCurrent = () => generation === lookupGeneration &&
+          box.isConnected && mobileInput.value.trim() === mobile;
         lookupTimer = setTimeout(async () => {
+          if (!isCurrent()) return;
           try {
             // Single-result query, exact mobile match — a narrow lookup the
             // rules permit for a center (request.query.limit <= 1), never a
             // browsable farmer directory.
             const q1 = query(collection(db, "farmers"), where("mobile", "==", mobile), limit(1));
             const qs = await withTimeout(getDocs(q1), OP_TIMEOUT_MS);
+            // Clearing the timeout cannot cancel a lookup that already started.
+            if (!isCurrent()) return;
             if (!qs.empty) {
               const fd = qs.docs[0];
               linkedFarmer = { id: fd.id, name: fd.data().name, mobile: fd.data().mobile };
