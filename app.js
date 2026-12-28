@@ -189,6 +189,7 @@ const I18N = {
     demo_notif_booked: "आपका टोकन {center} पर बुक हो गया है।", demo_notif_cancelled: "आपका टोकन रद्द कर दिया गया है।",
     demo_notif_served: "{center} पर आपकी खरीद दर्ज हो गई है।", demo_notif_noshow: "{center} पर आपका टोकन नो-शो के रूप में चिह्नित किया गया।",
     demo_notif_purchase: "{crop} की खरीद ₹{amount} में दर्ज की गई।",
+    demo_err_amount_min: "कुल राशि कम से कम ₹0.01 होनी चाहिए।",
     demo_add_purchase: "स्थानीय खरीद जोड़ें (डेमो)", demo_crop: "फ़सल", demo_weight: "मात्रा (क्विंटल)", demo_rate: "दर (₹/क्विंटल)",
     demo_center_open: "केंद्र खुला है", demo_center_closed: "केंद्र बंद है", demo_toggle_status: "स्थिति बदलें (डेमो)",
     demo_farmer_profile: "किसान प्रोफ़ाइल (डेमो)", demo_land: "भूमि", demo_main_crops: "मुख्य फ़सलें",
@@ -343,6 +344,7 @@ const I18N = {
     demo_notif_booked: "Your token at {center} is booked.", demo_notif_cancelled: "Your token has been cancelled.",
     demo_notif_served: "Your purchase at {center} has been recorded.", demo_notif_noshow: "Your token at {center} was marked no-show.",
     demo_notif_purchase: "Purchase of {crop} recorded for ₹{amount}.",
+    demo_err_amount_min: "Total amount must be at least ₹0.01.",
     demo_add_purchase: "Add local purchase (Demo)", demo_crop: "Crop", demo_weight: "Quantity (quintal)", demo_rate: "Rate (₹/quintal)",
     demo_center_open: "Center is open", demo_center_closed: "Center is closed", demo_toggle_status: "Toggle status (Demo)",
     demo_farmer_profile: "Farmer profile (Demo)", demo_land: "Land", demo_main_crops: "Main crops",
@@ -3711,7 +3713,7 @@ function demoCenterCapacity() {
     <div class="card">
       <div class="field"><label for="dp-crop">${t("demo_crop")}</label><input id="dp-crop" value="गेहूँ"></div>
       <div class="field"><label for="dp-weight">${t("demo_weight")}</label><input id="dp-weight" inputmode="decimal" value="10"></div>
-      <div class="field"><label for="dp-rate">${t("demo_rate")}</label><input id="dp-rate" inputmode="numeric" value="2200"></div>
+      <div class="field"><label for="dp-rate">${t("demo_rate")}</label><input id="dp-rate" inputmode="decimal" value="2200"></div>
       <button class="btn" id="demo-add-purchase">${t("demo_add_purchase")}</button>
     </div>`;
 }
@@ -3747,14 +3749,30 @@ function wireDemoCenter() {
   });
   const addPurchase = document.getElementById("demo-add-purchase");
   if (addPurchase) addPurchase.addEventListener("click", () => {
-    const crop = document.getElementById("dp-crop").value.trim() || "गेहूँ";
-    const weight = Number(document.getElementById("dp-weight").value) || 0;
-    const rate = Number(document.getElementById("dp-rate").value) || 0;
-    const amount = weight * rate;
+    const cropInput = document.getElementById("dp-crop");
+    const weightInput = document.getElementById("dp-weight");
+    const rateInput = document.getElementById("dp-rate");
+    [cropInput, weightInput, rateInput].forEach((input) => input.removeAttribute("aria-invalid"));
+    const invalid = (input, key) => {
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      showToast(t(key));
+    };
+    const crop = cropInput.value.trim();
+    const weight = parsePositive2dp(weightInput.value, MAX_QTY_QUINTAL);
+    const rate = parsePositive2dp(rateInput.value, MAX_RATE_PER_QUINTAL);
+    if (!crop) return invalid(cropInput, "field_required");
+    if (weight == null) return invalid(weightInput, "err_invalid_input");
+    if (rate == null) return invalid(rateInput, "err_invalid_input");
+    const amount = roundMoney(weight * rate);
+    if (amount <= 0) return invalid(weightInput, "demo_err_amount_min");
     DEMO_STATE.centerPurchases.unshift({ crop, weight, rate, amount });
-    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_notif_purchase").replace("{crop}", esc(crop)).replace("{amount}", amount.toLocaleString("en-IN")));
-    showToast(t("saved"));
+    // Keep the data as text; the notification renderer escapes it once.
+    const message = t("demo_notif_purchase").replace(/\{(crop|amount)\}/g, (_, key) =>
+      key === "crop" ? crop : amount.toLocaleString("en-IN"));
+    demoPushNotif(DEMO_STATE.centerNotifs, message);
     paintScreen();
+    showToast(t("saved"));
   });
 }
 
