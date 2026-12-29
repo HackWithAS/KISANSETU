@@ -133,3 +133,36 @@ test("existing maximum limits remain supported and rate requests a decimal keybo
   assert.equal(f.state.centerPurchases[0].amount, 500000000);
   assert.ok(f.capacity().includes('id="dp-rate" inputmode="decimal"'));
 });
+
+test("half-paisa boundaries round up from the original two-decimal inputs", () => {
+  const f = fixture();
+  for (const [weight, rate, amount] of [
+    ["1.02", "2202.75", 2246.81], ["1.03", "2202.50", 2268.58],
+    ["1.05", "2201.30", 2311.37], ["0.05", "2.90", 0.15],
+    ["0.01", "0.50", 0.01], ["4999.99", "99999.99", 499998950.00],
+  ]) {
+    const previousCount = f.state.centerPurchases.length;
+    f.submit("Synthetic crop", weight, rate);
+    assert.equal(f.state.centerPurchases.length, previousCount + 1);
+    assert.equal(f.state.centerPurchases[0].amount, amount, weight + " × " + rate);
+    assert.equal(f.state.centerNotifs[0].text, "Purchase of Synthetic crop recorded for ₹" + amount.toLocaleString("en-IN") + ".");
+  }
+});
+
+test("demo product rounding agrees with integer paise across a realistic sample of half-paisa inputs", () => {
+  const f = fixture();
+  let checked = 0;
+  for (let weightHundredths = 100; weightHundredths <= 199; weightHundredths++) {
+    for (let ratePaise = 220000; ratePaise <= 220500; ratePaise += 25) {
+      const exact = BigInt(weightHundredths) * BigInt(ratePaise);
+      if (exact % 100n !== 50n) continue;
+      const expected = Number((exact + 50n) / 100n) / 100;
+      const weight = (weightHundredths / 100).toFixed(2);
+      const rate = (ratePaise / 100).toFixed(2);
+      f.submit("Synthetic crop", weight, rate);
+      assert.equal(f.state.centerPurchases[0].amount, expected, weight + " × " + rate);
+      checked++;
+    }
+  }
+  assert.ok(checked > 200, "Expected realistic half-paisa sample");
+});

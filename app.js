@@ -3787,7 +3787,11 @@ function wireDemoCenter() {
     if (!crop) return invalid(cropInput, "field_required");
     if (weight == null) return invalid(weightInput, "err_invalid_input");
     if (rate == null) return invalid(rateInput, "err_invalid_input");
-    const amount = roundMoney(weight * rate);
+    // Both validated inputs have at most two decimals. Their scaled product
+    // stays within safe integer range (5e12 at the configured maxima), so
+    // round half-paisa up without floating multiplication near a half tie.
+    const hundredthsProduct = Math.round(weight * 100) * Math.round(rate * 100);
+    const amount = Math.floor((hundredthsProduct + 50) / 100) / 100;
     if (amount <= 0) return invalid(weightInput, "demo_err_amount_min");
     DEMO_STATE.centerPurchases.unshift({ crop, weight, rate, amount });
     // Keep the data as text; the notification renderer escapes it once.
