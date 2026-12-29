@@ -25,16 +25,16 @@ async function fixture() {
     addEventListener() {},
   };
   const root = { querySelector: (selector) => selector === ".modal" ? box : fields[selector] };
-  let modal, writes = [];
+  let modal, writes = [], nextCenterRead = null;
   const timer = new Map(), pending = [];
   let tick = 0;
   const ctx = {
-    db: {}, store: { profile: { centerId: "mock-center" } }, t: x => x, esc: x => x, cropName: x => x, fmtINR: x => String(x),
+    db: {}, store: { user: { uid: "mock-account" }, profile: { centerId: "mock-center" } }, t: x => x, esc: x => x, cropName: x => x, fmtINR: x => String(x),
     parsePositive2dp: Number, MAX_QTY_QUINTAL: 100, MAX_RATE_PER_QUINTAL: 100,
     OP_TIMEOUT_MS: 100, roundMoney: x => x, navigator: { onLine: true },
     doc: () => ({}), collection: () => ({}), where: (_field, _op, val) => val, limit: n => n,
     query: (_collection, mobile) => mobile, withTimeout: p => p,
-    fsRead: async () => ({ exists: () => true, data: () => ({ centerName: "Synthetic center", acceptedCrops: ["synthetic-crop"] }) }),
+    fsRead: async () => nextCenterRead || ({ exists: () => true, data: () => ({ centerName: "Synthetic center", acceptedCrops: ["synthetic-crop"] }) }),
     openModal(config) { modal = config; config.onOpen(root); },
     getDocs(mobileValue) { return new Promise(resolve => pending.push({ mobileValue, resolve })); },
     setTimeout(fn) { timer.set(++tick, fn); return tick; }, clearTimeout(id) { timer.delete(id); },
@@ -63,7 +63,16 @@ async function fixture() {
     return writes[0];
   };
   const typeName = value => { name.value = value; name.listeners.input?.(); };
-  return { mobile, name, status, box, input, start, resolve, save, typeName };
+  const setAccount = (uid, centerId) => { ctx.store.user = uid ? {uid} : null; ctx.store.profile = centerId ? {centerId} : null; };
+  const openDeferred = () => {
+    modal = null;
+    let done;
+    nextCenterRead = new Promise(resolve => { done = resolve; });
+    const opened = ctx.open();
+    const finish = () => done({exists:()=>true,data:()=>({centerName:"Synthetic center",acceptedCrops:["synthetic-crop"]})});
+    return {opened,finish,hasModal:()=>!!modal};
+  };
+  return { mobile, name, status, box, input, start, resolve, save, typeName, setAccount, openDeferred, writes };
 }
 
 test("a slower response for an old mobile cannot replace the current link or saved farmer", async () => {
@@ -149,4 +158,28 @@ test("malformed or mismatched farmer response stays manual", async () => {
     assert.equal(saved.farmerId, undefined);
     assert.equal(saved.farmerName, "Manual entry");
   }
+});
+
+
+test("a stale local purchase cannot write to a replacement center or account", async () => {
+  for (const [uid,center] of [["other","mock-center"],["mock-account","other-center"],[null,null]]) {
+    const f=await fixture();
+    f.typeName("Manual test");
+    f.setAccount(uid,center);
+    await f.save();
+    assert.equal(f.writes.length,0);
+  }
+});
+test("center fetch completing after account change cannot open the old modal", async () => {
+  const f=await fixture(), op=f.openDeferred();
+  f.setAccount("other","other-center");
+  op.finish();await op.opened;
+  assert.equal(op.hasModal(),false);
+});
+test("farmer lookup completing after account change cannot reveal its result", async () => {
+  const f=await fixture(), pending=f.start(A);
+  f.setAccount("other","other-center");
+  f.resolve(0,"mock-farmer-A");await pending;
+  assert.equal(f.name.value,"");
+  assert.equal(f.name.readOnly,false);
 });

@@ -2446,11 +2446,16 @@ async function centerMarkNoShow(tokenId) {
    access (by design — see firestore.rules), so the farmer's name here is
    plain text the center operator types in, not a linked farmer record. */
 async function openAddLocalPurchase() {
+  const ownerUid = store.user?.uid, centerId = store.profile?.centerId;
+  const sameContext = () => !!ownerUid && !!centerId &&
+    store.user?.uid === ownerUid && store.profile?.centerId === centerId;
+  if (!sameContext()) { showToast(t("session_expired")); return; }
   let center;
   try {
-    const snap = await fsRead(doc(db, "centers", store.profile.centerId));
+    const snap = await fsRead(doc(db, "centers", centerId));
     center = snap.exists() ? snap.data() : null;
-  } catch (_) { showToast(t("network_error")); return; }
+  } catch (_) { if (sameContext()) showToast(t("network_error")); return; }
+  if (!sameContext()) return;
   if (!center) { showToast(t("err_unknown")); return; }
   const accepted = Array.isArray(center.acceptedCrops) ? center.acceptedCrops.filter((c) => typeof c === "string" && c) : [];
   const cropOptions = accepted.map((code) => `<option value="${esc(code)}">${esc(cropName(code))}</option>`).join("");
@@ -2507,7 +2512,7 @@ async function openAddLocalPurchase() {
         clearTimeout(lookupTimer);
         const mobile = mobileInput.value.trim();
         if (!/^[6-9]\d{9}$/.test(mobile)) return;
-        const isCurrent = () => generation === lookupGeneration &&
+        const isCurrent = () => sameContext() && generation === lookupGeneration &&
           box.isConnected && mobileInput.value.trim() === mobile;
         lookupTimer = setTimeout(async () => {
           if (!isCurrent()) return;
@@ -2556,6 +2561,7 @@ async function openAddLocalPurchase() {
       return null;
     },
     onConfirm: async (d) => {
+      if (!sameContext()) { showToast(t("session_expired")); return; }
       try {
         if (navigator.onLine === false) throw ksError("unavailable", "browser reports offline");
         const amount = roundMoney(d.quantity * d.rate);
@@ -2563,7 +2569,7 @@ async function openAddLocalPurchase() {
         await withTimeout(setDoc(ref, {
           ...(linkedFarmer ? { farmerId: linkedFarmer.id, farmerMobile: linkedFarmer.mobile } : {}),
           farmerName: d.farmerName,
-          centerId: store.profile.centerId,
+          centerId,
           centerName: center.centerName,
           crop: d.crop,
           quantity: d.quantity,
@@ -2573,10 +2579,10 @@ async function openAddLocalPurchase() {
           purchaseDate: serverTimestamp(),
           createdAt: serverTimestamp(),
         }), OP_TIMEOUT_MS);
-        showToast(t("saved"));
+        if (sameContext()) showToast(t("saved"));
       } catch (e) {
         console.error("[openAddLocalPurchase] error.code:", e && e.code, "| message:", e && e.message);
-        showToast(t(simpleErrorKey(e)));
+        if (sameContext()) showToast(t(simpleErrorKey(e)));
       }
     },
   });
