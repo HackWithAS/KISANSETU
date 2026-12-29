@@ -21,13 +21,27 @@ let failed = false;
 
 function validData(json) {
   const state = json && json.development_sample && json.development_sample.state;
-  const validRow = (row) => row && typeof row.code === "string" && row.code.trim() &&
+  const validRow = (row) => row && typeof row.code === "string" && row.code.length > 0 && row.code === row.code.trim() &&
     typeof row.name_en === "string" && row.name_en.trim() &&
     (row.name_local == null || typeof row.name_local === "string");
   if (!validRow(state)) return false;
   const districts = state.districts != null ? state.districts : (state.district ? [state.district] : []);
-  return Array.isArray(districts) && districts.every((d) => validRow(d) &&
-    (d.blocks == null || (Array.isArray(d.blocks) && d.blocks.every(validRow))));
+  if (!Array.isArray(districts)) return false;
+  const districtCodes = new Set();
+  const blockCodes = new Set();
+  for (const district of districts) {
+    // Codes are selection keys, so duplicate or whitespace-padded keys
+    // must never make the reference list appear ready.
+    if (!validRow(district) || districtCodes.has(district.code)) return false;
+    districtCodes.add(district.code);
+    if (district.blocks == null) continue;
+    if (!Array.isArray(district.blocks)) return false;
+    for (const block of district.blocks) {
+      if (!validRow(block) || blockCodes.has(block.code)) return false;
+      blockCodes.add(block.code);
+    }
+  }
+  return true;
 }
 
 function load() {

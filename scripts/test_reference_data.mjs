@@ -157,3 +157,77 @@ test("government registration rejects an unavailable reference list before readi
   assert.equal(prevented,1);
   assert.deepEqual(errors,["reference_load_failed"]);
 });
+
+test("location: duplicate codes and ambiguous reference keys fail closed and retry", async () => {
+  const adapter = await loadModule("location");
+  const original = globalThis.fetch;
+  const valid = fixture("locations");
+  const badDistrict = structuredClone(valid);
+  badDistrict.development_sample.state.districts.push(
+    {...badDistrict.development_sample.state.districts[0], name_en: "Conflicting district"}
+  );
+  const badBlock = structuredClone(valid);
+  const firstBlock = badBlock.development_sample.state.districts[0].blocks[0];
+  badBlock.development_sample.state.districts[1].blocks.push(
+    {...firstBlock, name_en: "Conflicting block"}
+  );
+  const repeatBlock = structuredClone(valid);
+  const blocks = repeatBlock.development_sample.state.districts[0].blocks;
+  blocks.push({...blocks[0], name_en: "Repeated block"});
+  const paddedCode = structuredClone(valid);
+  paddedCode.development_sample.state.districts[0].code += " ";
+  const inputs = [badDistrict, badBlock, repeatBlock, paddedCode, valid];
+  let calls = 0;
+  globalThis.fetch = async () => response(inputs[calls++]);
+  try {
+    for (let i = 0; i < 4; i++) {
+      await assert.rejects(adapter.ready(), /Invalid reference data/);
+      assert.equal(adapter.hasFailed(), true);
+      assert.equal(adapter.isReady(), false);
+      assert.deepEqual(adapter.getStates(), []);
+    }
+    await adapter.ready();
+    assert.equal(adapter.isReady(), true);
+    assert.equal(calls, 5);
+    assert.equal(adapter.getDistricts("9").length, valid.development_sample.state.districts.length);
+  } finally { globalThis.fetch = original; }
+});
+
+test("location: legacy singleton district shape remains supported", async () => {
+  const adapter = await loadModule("location");
+  const original = globalThis.fetch;
+  const data = fixture("locations");
+  const state = data.development_sample.state;
+  state.district = state.districts[0];
+  delete state.districts;
+  globalThis.fetch = async () => response(data);
+  try {
+    await adapter.ready();
+    assert.deepEqual(adapter.getDistricts(state.code).map(x => x.code), [state.district.code]);
+    assert.equal(adapter.getBlocks(state.district.code).length, state.district.blocks.length);
+  } finally { globalThis.fetch = original; }
+});
+
+test("crops: malformed category translations fail safely; missing own label uses English", async () => {
+  const adapter = await loadModule("crops");
+  const original = globalThis.fetch;
+  const valid = {crops: [
+    {id: "test", name_en: "Example crop", name_hi: "उदाहरण", category: "constructor"},
+    {id: "second", name_en: "Second crop", name_hi: "दूसरा", category: "Unknown category"}
+  ], category_translations: {}};
+  const malformed = {...valid, category_translations: {"constructor": {label:"invalid"}}};
+  const padded = {...valid, crops: [{...valid.crops[0], id:" test "}, valid.crops[1]]};
+  const inputs = [malformed,padded,valid];
+  let calls = 0;
+  globalThis.fetch = async () => response(inputs[calls++]);
+  try {
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(adapter.ready(), /Invalid reference data/);
+      assert.equal(adapter.isReady(), false);
+      assert.deepEqual(adapter.getCrops(), []);
+    }
+    await adapter.ready();
+    assert.deepEqual(adapter.getCropsByCategory().map(x => x.categoryHi), ["constructor", "Unknown category"]);
+    assert.equal(calls, 3);
+  } finally { globalThis.fetch = original; }
+});

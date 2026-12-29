@@ -9,9 +9,15 @@ let failed = false;
 function validData(json) {
   const rows = json && json.crops;
   if (!Array.isArray(rows) || !rows.length) return false;
+  const translations = json.category_translations;
+  if (translations != null &&
+      (typeof translations !== "object" || Array.isArray(translations) ||
+       Object.values(translations).some((value) => typeof value !== "string" || !value.trim()))) {
+    return false;
+  }
   const ids = new Set();
   return rows.every((c) => {
-    if (!c || typeof c.id !== "string" || !c.id.trim() ||
+    if (!c || typeof c.id !== "string" || !c.id.length || c.id !== c.id.trim() ||
         typeof c.name_en !== "string" || !c.name_en.trim() ||
         typeof c.name_hi !== "string" || !c.name_hi.trim() ||
         (c.category != null && typeof c.category !== "string") ||
@@ -67,7 +73,8 @@ export function getCropsByCategory() {
     const key = crop.category || "";
     if (!index.has(key)) {
       index.set(key, groups.length);
-      groups.push({ category: key, categoryHi: translations[key] || key, crops: [] });
+      const label = Object.prototype.hasOwnProperty.call(translations, key) ? translations[key] : key;
+      groups.push({ category: key, categoryHi: label, crops: [] });
     }
     groups[index.get(key)].crops.push(crop);
   }
