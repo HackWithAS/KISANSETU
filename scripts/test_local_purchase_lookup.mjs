@@ -50,10 +50,10 @@ async function fixture() {
     assert.equal(jobs.length, 1);
     return jobs[0]();
   };
-  const resolve = (index, id) => {
+  const resolve = (index, id, dataOverride = {}) => {
     const item = pending[index];
     assert.ok(item, "synthetic query started");
-    item.resolve(id ? { empty: false, docs: [{ id, data: () => ({ name: id, mobile: item.mobileValue }) }] } : { empty: true });
+    item.resolve(id ? { empty: false, docs: [{ id, data: () => ({ name: id, mobile: item.mobileValue, ...dataOverride }) }] } : { empty: true });
   };
   const save = async () => {
     const data = modal.getData(root);
@@ -62,7 +62,8 @@ async function fixture() {
     await modal.onConfirm(data);
     return writes[0];
   };
-  return { mobile, name, status, box, input, start, resolve, save };
+  const typeName = value => { name.value = value; name.listeners.input?.(); };
+  return { mobile, name, status, box, input, start, resolve, save, typeName };
 }
 
 test("a slower response for an old mobile cannot replace the current link or saved farmer", async () => {
@@ -126,4 +127,26 @@ test("a current lookup still saves the matched farmer", async () => {
   assert.equal(saved.farmerId, "mock-farmer-A");
   assert.equal(saved.farmerName, "mock-farmer-A");
   assert.equal(saved.farmerMobile, A);
+});
+
+
+test("manual name entered while lookup is pending is never overwritten or linked", async () => {
+  const f = await fixture(), pending = f.start(A);
+  f.typeName("Typed manually");
+  f.resolve(0, "mock-farmer-A"); await pending;
+  const saved = await f.save();
+  assert.equal(saved.farmerName, "Typed manually");
+  assert.equal(saved.farmerId, undefined);
+  assert.equal(f.name.readOnly, false);
+});
+test("malformed or mismatched farmer response stays manual", async () => {
+  for (const data of [{mobile:B}, {name:""}, {name:22}]) {
+    const f = await fixture(), pending = f.start(A);
+    f.resolve(0, "mock-farmer-A", data); await pending;
+    assert.equal(f.name.readOnly, false);
+    f.typeName("Manual entry");
+    const saved = await f.save();
+    assert.equal(saved.farmerId, undefined);
+    assert.equal(saved.farmerName, "Manual entry");
+  }
 });

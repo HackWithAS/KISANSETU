@@ -2488,6 +2488,15 @@ async function openAddLocalPurchase() {
       const mobileInput = box.querySelector("#lp-mobile");
       const statusEl = box.querySelector("#lp-link-status");
       const nameInput = box.querySelector("#lp-farmer");
+      // A manually typed name is an explicit choice; a delayed network
+      // response must not replace it with a registered person's identity.
+      nameInput.addEventListener("input", () => {
+        if (nameInput.readOnly) return;
+        ++lookupGeneration;
+        clearTimeout(lookupTimer);
+        linkedFarmer = null;
+        statusEl.textContent = "";
+      });
       mobileInput.addEventListener("input", () => {
         const generation = ++lookupGeneration;
         // Clear only a name supplied by a prior lookup; preserve manual names.
@@ -2511,9 +2520,17 @@ async function openAddLocalPurchase() {
             // Clearing the timeout cannot cancel a lookup that already started.
             if (!isCurrent()) return;
             if (!qs.empty) {
-              const fd = qs.docs[0];
-              linkedFarmer = { id: fd.id, name: fd.data().name, mobile: fd.data().mobile };
-              nameInput.value = fd.data().name || "";
+              const fd = qs.docs[0], farmer = fd.data();
+              if (typeof fd.id !== "string" || !fd.id ||
+                  !farmer || farmer.mobile !== mobile ||
+                  typeof farmer.name !== "string" || !farmer.name.trim()) {
+                // Never attach a missing/mismatched identity to a purchase.
+                statusEl.textContent = t("lp_farmer_not_found");
+                statusEl.className = "tiny muted";
+                return;
+              }
+              linkedFarmer = { id: fd.id, name: farmer.name.trim(), mobile };
+              nameInput.value = linkedFarmer.name;
               nameInput.readOnly = true;
               statusEl.textContent = t("lp_farmer_linked");
               statusEl.className = "tiny";
