@@ -1,6 +1,6 @@
 # Kisan Setu
 
-Firebase-backed procurement-center queue application for farmers, procurement centers, and Government operators.
+Firebase-backed procurement-center queue application for farmers, procurement centers, and Government operators. It is a software project with a synthetic demo and reference data sample; it is not an official Government service or a verified national procurement database.
 
 ## Project files
 
@@ -26,6 +26,10 @@ There is no public Government signup and no public Center signup.
 
 `centerId` is the business identifier. It is different from the Firebase Auth UID. The center account's `users/{authUid}.centerId` field is the authoritative link.
 
+## Explore the synthetic demo
+
+Choose **Try Demo** and select Farmer, Center or Government to explore the role-specific UI without an account. The demo uses fabricated records and does not persist purchases, tokens or Government registration into Firebase. You can exercise queue and purchase forms with fictional inputs, but do not use real farmer information in a preview.
+
 ## Local run
 
 Serve a disposable, source-only checkout over HTTP/HTTPS rather than opening
@@ -37,9 +41,11 @@ the loopback interface and close the server afterward:
 python3 -m http.server 5500 --bind 127.0.0.1
 ```
 
-The frontend defaults to the Functions base URL for this Firebase project. Set `window.KS_FUNCTIONS_BASE_URL` before loading `app.js` when a different deployed endpoint is required.
+The frontend defaults to the Functions base URL for this Firebase project. A loopback server is **not** an isolated backend by itself. Do not sign in or perform real actions when checking local UI against the bundled configuration. For integration testing use a separately authorized test Firebase configuration, Functions endpoint (`window.KS_FUNCTIONS_BASE_URL` before `app.js`) and synthetic accounts. Prefer the regression tests below for offline review.
 
 ## Install and deploy Functions
+
+The deploy command modifies the selected Firebase project. Confirm the intended staging target, approved authorization and separate test data before proceeding. Do not run deployment just to verify local code.
 
 ```bash
 npm ci --prefix functions
@@ -76,7 +82,30 @@ The clean-install step downloads locked packages from the package registry
 only. It does not deploy or contact Firebase. These are packaging checks,
 not Firestore security-rule, emulator or end-to-end production tests.
 
+## Synthetic frontend regression tests
+
+Run from the repository root using Node's built-in test runner (no credentials,
+Firebase SDK connection or external network required):
+
+```bash
+node --test scripts/test_reference_data.mjs scripts/test_demo_purchase.mjs scripts/test_local_purchase_lookup.mjs
+```
+
+| Test | What it checks |
+| --- | --- |
+| [Reference data](scripts/test_reference_data.mjs) | Network/malformed data rejection, concurrent retry and form recovery |
+| [Demo purchase](scripts/test_demo_purchase.mjs) | Invalid amounts, explicit crop selection, localized validation, exact paise and success feedback |
+| [Local purchase lookup](scripts/test_local_purchase_lookup.mjs) | Out-of-order mobile lookups, clearing stale linked farmer names, ignoring closed forms |
+
+These exercise source logic with synthetic data and test fixtures. They do not
+establish production security, browser behavior on a real device, payment,
+actual procurement, or dataset coverage.
+
 ## Deploy Firestore rules and indexes
+
+See [security model](Security.md) for the access boundary. Deploy only after
+reviewing staging rules and index changes; passing the synthetic tests above
+does not authorize changing a live Firestore project.
 
 ```bash
 firebase deploy --only firestore:rules,firestore:indexes
