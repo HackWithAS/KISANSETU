@@ -101,6 +101,16 @@ These exercise source logic with synthetic data and test fixtures. They do not
 establish production security, browser behavior on a real device, payment,
 actual procurement, or dataset coverage.
 
+Optional isolated rendered demo feedback regression (requires local Playwright
+and Chromium):
+```sh
+CHROMIUM_BIN=/path/to/chromium node scripts/test_demo_feedback_browser.mjs
+```
+The script extracts only demo and rendering helpers into a temporary synthetic
+fixture, rather than booting the application or importing Firebase. It checks
+English and Hindi action feedback, literal notification labels, exact sample
+purchase amounts and that no external requests or page errors occur.
+
 ## Deploy Firestore rules and indexes
 
 See [security model](Security.md) for the access boundary. Deploy only after

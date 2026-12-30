@@ -187,7 +187,7 @@ const I18N = {
     demo_active_token_exists: "आपके पास पहले से एक सक्रिय डेमो टोकन है।",
     demo_advance_queue: "कतार आगे बढ़ाएँ (डेमो)", demo_your_turn: "आपकी बारी है!",
     demo_notif_booked: "आपका टोकन {center} पर बुक हो गया है।", demo_notif_cancelled: "आपका टोकन रद्द कर दिया गया है।",
-    demo_notif_served: "{center} पर आपकी खरीद दर्ज हो गई है।", demo_notif_noshow: "{center} पर आपका टोकन नो-शो के रूप में चिह्नित किया गया।",
+    demo_center_notif_served: "{farmer} का डेमो टोकन पूरा चिह्नित किया गया।", demo_center_notif_noshow: "{farmer} का डेमो टोकन नो-शो चिह्नित किया गया।",
     demo_notif_purchase: "{crop} की खरीद ₹{amount} में दर्ज की गई।",
     demo_err_amount_min: "कुल राशि कम से कम ₹0.01 होनी चाहिए।",
     demo_add_purchase: "स्थानीय खरीद जोड़ें (डेमो)", demo_crop: "फ़सल", demo_weight: "मात्रा (क्विंटल)", demo_rate: "दर (₹/क्विंटल)",
@@ -342,7 +342,7 @@ const I18N = {
     demo_active_token_exists: "You already have an active demo token.",
     demo_advance_queue: "Advance queue (Demo)", demo_your_turn: "It's your turn!",
     demo_notif_booked: "Your token at {center} is booked.", demo_notif_cancelled: "Your token has been cancelled.",
-    demo_notif_served: "Your purchase at {center} has been recorded.", demo_notif_noshow: "Your token at {center} was marked no-show.",
+    demo_center_notif_served: "Marked {farmer}'s demo token as served.", demo_center_notif_noshow: "Marked {farmer}'s demo token as no-show.",
     demo_notif_purchase: "Purchase of {crop} recorded for ₹{amount}.",
     demo_err_amount_min: "Total amount must be at least ₹0.01.",
     demo_add_purchase: "Add local purchase (Demo)", demo_crop: "Crop", demo_weight: "Quantity (quintal)", demo_rate: "Rate (₹/quintal)",
@@ -3686,10 +3686,10 @@ function wireDemoFarmer() {
       id: "DT" + Date.now(), centerId: center.id, centerName: center.name,
       queuePosition: DEMO_STATE.centerQueue.length + 1, estWait: center.estWait,
     };
-    demoPushNotif(DEMO_STATE.farmerNotifs, t("demo_notif_booked").replace("{center}", center.name));
-    showToast(t("saved"));
+    demoPushNotif(DEMO_STATE.farmerNotifs, t("demo_notif_booked").replace("{center}", () => center.name));
     store.demoTab = "token";
     paintScreen();
+    showToast(t("saved"));
   }));
   const advance = document.getElementById("demo-advance-queue");
   if (advance) advance.addEventListener("click", () => {
@@ -3702,8 +3702,8 @@ function wireDemoFarmer() {
     if (!tok) return;
     DEMO_STATE.farmerToken = null;
     demoPushNotif(DEMO_STATE.farmerNotifs, t("demo_notif_cancelled"));
-    showToast(t("saved"));
     paintScreen();
+    showToast(t("saved"));
   });
 }
 
@@ -3752,18 +3752,19 @@ function wireDemoCenter() {
     if (!tk) return;
     DEMO_STATE.centerQueue = DEMO_STATE.centerQueue.filter((x) => x.id !== tk.id);
     DEMO_STATE.centerServedCount++;
-    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_notif_served").replace("{center}", esc(tk.name)));
+    // Store literal labels; the notification view escapes them once.
+    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_center_notif_served").replace("{farmer}", () => tk.name));
     if (DEMO_STATE.farmerToken) { DEMO_STATE.farmerToken = null; }
-    showToast(t("saved"));
     paintScreen();
+    showToast(t("saved"));
   }));
   document.querySelectorAll("[data-demo-noshow]").forEach((b) => b.addEventListener("click", () => {
     const tk = DEMO_STATE.centerQueue.find((x) => x.id === b.dataset.demoNoshow);
     if (!tk) return;
     DEMO_STATE.centerQueue = DEMO_STATE.centerQueue.filter((x) => x.id !== tk.id);
-    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_notif_noshow").replace("{center}", esc(tk.name)));
-    showToast(t("saved"));
+    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_center_notif_noshow").replace("{farmer}", () => tk.name));
     paintScreen();
+    showToast(t("saved"));
   }));
   const toggle = document.getElementById("demo-toggle-status");
   if (toggle) toggle.addEventListener("click", () => {
@@ -3853,8 +3854,8 @@ function wireDemoGov() {
     if (!c) return;
     c.govStatus = c.govStatus === "active" ? "inactive" : "active";
     if (c.govStatus === "inactive") c.status = "closed";
-    showToast(t("saved"));
     paintScreen();
+    showToast(t("saved"));
   }));
 }
 
