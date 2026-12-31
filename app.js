@@ -148,6 +148,7 @@ const I18N = {
     faq_payment: "भुगतान की स्थिति कैसे देखें?", faq_payment_a: "'पिछली खरीद' में हर रिकॉर्ड की भुगतान स्थिति दिखती है।",
     faq_reset: "पासवर्ड कैसे रीसेट करें?", faq_reset_a: "लॉगिन पेज पर 'पासवर्ड भूल गए?' से OTP के ज़रिए रीसेट करें।",
     contact_help: "संपर्क / सहायता", contact_note: "आपके केंद्र का हेल्प नंबर व्यवस्थापन सेटिंग से जोड़ा जाएगा।",
+    queue_read_failed: "कतार लोड नहीं हो सकी। इस टैब को फिर खोलें।",
     queue_title: "आज की कतार", no_queue: "कतार खाली है", no_queue_desc: "अभी कोई किसान प्रतीक्षा में नहीं है।",
     mark_served: "पूर्ण करें", mark_noshow: "अनुपस्थित", weight: "वज़न (क्विंटल)",
     center_status: "केंद्र स्थिति", counters: "काउंटर", capacity_today: "आज की क्षमता",
@@ -303,6 +304,7 @@ const I18N = {
     faq_payment: "How do I check payment status?", faq_payment_a: "Payment status is shown against every record in Purchase history.",
     faq_reset: "How do I reset my password?", faq_reset_a: "Use 'Forgot password?' on the login page to reset via OTP.",
     contact_help: "Contact / support", contact_note: "Your center's help number will be added from configuration.",
+    queue_read_failed: "The queue could not be loaded. Reopen this tab to retry.",
     queue_title: "Today's queue", no_queue: "Queue is empty", no_queue_desc: "No farmer is waiting right now.",
     mark_served: "Mark served", mark_noshow: "No-show", weight: "Weight (quintal)",
     center_status: "Center status", counters: "Counters", capacity_today: "Today's capacity",
@@ -2162,7 +2164,11 @@ function subscribeCenterQueue() {
   // Government's client-side registration flow (see wireGovRegister) — is
   // the center's real business ID. The center's Auth uid (store.user.uid)
   // is a different value and must never be used as a centerId anywhere.
-  const q1 = query(collection(db, "tokens"), where("centerId", "==", store.profile.centerId), where("status", "==", "waiting"), orderBy("createdAt", "asc"), limit(MAX_QUEUE_PUBLISHED));
+  const centerId = store.profile.centerId, ownerUid = store.user?.uid;
+  let disposed = false, listenerFailed = false;
+  const current = () => !disposed && !!ownerUid && store.user?.uid === ownerUid
+    && store.profile?.centerId === centerId;
+  const q1 = query(collection(db, "tokens"), where("centerId", "==", centerId), where("status", "==", "waiting"), orderBy("createdAt", "asc"), limit(MAX_QUEUE_PUBLISHED));
 
   /* Publishes the queue to centers/{centerId} (queueUids, queueLength) so
      farmers can see their position / the wait. Only the center can write
@@ -2171,6 +2177,7 @@ function subscribeCenterQueue() {
      open; if nobody has it open the numbers go stale — see the notes. */
   let latestDocs = null, latestCenter = null, lastSig = null, retries = 0, retryTimer = null;
   const setSync = (ok, detail) => {
+    if (!current()) return;
     const el = document.getElementById("queue-sync");
     if (!el) return;
     el.innerHTML = ok
@@ -2178,8 +2185,7 @@ function subscribeCenterQueue() {
       : `<div class="alert danger" role="alert">${ic("alert")}<span>${esc(t("queue_sync_fail").replace("{code}", String(detail)))}${detail === "permission-denied" ? " " + esc(t("queue_sync_hint")) : ""}</span></div>`;
   };
   const publishQueue = () => {
-    if (!latestDocs) return;
-    if (latestCenter && latestCenter.govStatus !== "active") return;
+    if (!current() || listenerFailed || !latestDocs || latestCenter?.govStatus !== "active") return;
     const uids = latestDocs.map((d) => d.data().farmerId).filter((x) => typeof x === "string");
     const patch = { queueUids: uids, queueLength: uids.length };
     const sig = JSON.stringify(patch);
@@ -2187,23 +2193,36 @@ function subscribeCenterQueue() {
     if (already) { lastSig = sig; setSync(true, uids.length); return; }
     if (sig === lastSig) return;
     lastSig = sig;
-    updateDoc(doc(db, "centers", store.profile.centerId), patch).then(() => {
+    updateDoc(doc(db, "centers", centerId), patch).then(() => {
+      if (!current() || listenerFailed || latestCenter?.govStatus !== "active" || lastSig !== sig) return;
       retries = 0;
       setSync(true, uids.length);
     }).catch((e) => {
+      if (!current() || listenerFailed || latestCenter?.govStatus !== "active" || lastSig !== sig) return;
       lastSig = null;   // a rejected write rolls the local doc back; retry instead of staying stale
-      console.error("[publishQueue] TEMP diagnostic — error.code:", e && e.code, "| error.message:", e && e.message);
+      console.error("[publishQueue] write failed:", e && e.code);
       setSync(false, (e && e.code) || "error");
       if (retries < 3) { retries++; clearTimeout(retryTimer); retryTimer = setTimeout(publishQueue, 3000); }
     });
   };
-  store._unsub.queueRetry = () => clearTimeout(retryTimer);
-  store._unsub.queueCenter = onSnapshot(doc(db, "centers", store.profile.centerId), (snap) => {
+  const stopPublishing = (e) => {
+    if (!current()) return;
+    listenerFailed = true;
+    latestDocs = null;
+    clearTimeout(retryTimer);
+    setSync(false, e?.code || "error");
+    paint("center-queue", `<div class="alert danger" role="alert">${esc(t("queue_read_failed"))}</div>`);
+  };
+  store._unsub.queueRetry = () => { disposed = true; clearTimeout(retryTimer); };
+  store._unsub.queueCenter = onSnapshot(doc(db, "centers", centerId), (snap) => {
+    if (!current() || listenerFailed) return;
     latestCenter = snap.exists() ? snap.data() : null;
+    if (latestCenter?.govStatus !== "active") { clearTimeout(retryTimer); lastSig = null; }
     publishQueue();
-  }, (e) => { console.error("[publishQueue] center listener error:", e && e.code, e && e.message); publishQueue(); });
+  }, stopPublishing);
 
   store._unsub.queue = onSnapshot(q1, (qs) => {
+    if (!current() || listenerFailed) return;
     latestDocs = qs.docs;
     publishQueue();
     if (qs.empty) { paint("center-queue", emptyState("users", t("no_queue"), t("no_queue_desc"))); return; }
@@ -2222,7 +2241,7 @@ function subscribeCenterQueue() {
     const tokensByAttr = qs.docs.reduce((m, d) => { m[d.id] = { id: d.id, ...d.data() }; return m; }, {});
     document.querySelectorAll("[data-serve]").forEach((b) => b.addEventListener("click", () => centerMarkServed(b.dataset.serve, tokensByAttr[b.dataset.serve])));
     document.querySelectorAll("[data-noshow]").forEach((b) => b.addEventListener("click", () => centerMarkNoShow(b.dataset.noshow)));
-  }, () => paint("center-queue", emptyState("users", t("no_queue"), t("no_queue_desc"))));
+  }, stopPublishing);
 }
 
 /* ---- Center: serve / no-show — direct Firestore (Spark plan, no Cloud Functions) ----
