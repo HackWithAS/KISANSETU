@@ -574,13 +574,18 @@ function cropName(code) {
 /* Real great-circle distance between two lat/lng points, in km, rounded to
    1 decimal. Returns null if either point is missing — the UI must then
    show "Distance unavailable", never a fake number. No paid Maps API. */
+function validLocationCoordinates(lat, lon) {
+  return typeof lat === "number" && Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+    typeof lon === "number" && Number.isFinite(lon) && Math.abs(lon) <= 180;
+}
 function haversineKm(lat1, lon1, lat2, lon2) {
-  if (![lat1, lon1, lat2, lon2].every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+  if (!validLocationCoordinates(lat1, lon1) || !validLocationCoordinates(lat2, lon2)) return null;
   const R = 6371; // Earth's mean radius, km
   const toRad = (d) => (d * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const bounded = Math.max(0, Math.min(1, a)); // rounding near antipodal points
+  const c = 2 * Math.atan2(Math.sqrt(bounded), Math.sqrt(1 - bounded));
   return Math.round(R * c * 10) / 10;
 }
 /* Best-effort browser geolocation. Always resolves (never rejects) so a
@@ -588,12 +593,20 @@ function haversineKm(lat1, lon1, lat2, lon2) {
    location is optional everywhere it's used, never required to proceed. */
 function tryGetLocation() {
   return new Promise((resolve) => {
-    if (!("geolocation" in navigator)) { resolve(null); return; }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-      () => resolve(null),
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
-    );
+    try {
+      const location = typeof navigator === "undefined" ? null : navigator.geolocation;
+      if (typeof location?.getCurrentPosition !== "function") { resolve(null); return; }
+      location.getCurrentPosition(
+        (pos) => {
+          try {
+            const {latitude, longitude} = pos?.coords || {};
+            resolve(validLocationCoordinates(latitude, longitude) ? {latitude, longitude} : null);
+          } catch (_) { resolve(null); }
+        },
+        () => resolve(null),
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+      );
+    } catch (_) { resolve(null); }
   });
 }
 /* Positive number, at most 2 decimals, <= max. Returns the number or null. */
