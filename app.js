@@ -626,6 +626,22 @@ function tryGetLocation() {
     } catch (_) { resolve(null); }
   });
 }
+/* A permission dialog or asynchronous profile read can outlive a screen
+   and even an authentication session. Bind each location action to the
+   original account and the still-mounted control, not the account active
+   when the browser eventually returns a location. */
+function signedLocationScope(role) {
+  const user = store.user, profile = store.profile, screen = store.screen;
+  const uid = user?.uid, centerId = profile?.centerId;
+  const current = () => !!uid && !store.demoActive && store.user === user &&
+    auth.currentUser?.uid === uid && store.profile === profile &&
+    profile?.role === role && store.screen === screen && screen === role &&
+    (role !== "center" || (!!centerId && profile.centerId === centerId));
+  return { uid, centerId, current };
+}
+function mountedLocationControl(id, control) {
+  return !!control && control.isConnected && document.getElementById(id) === control;
+}
 /* Positive number, at most 2 decimals, <= max. Returns the number or null. */
 function parsePositive2dp(raw, max) {
   const s = String(raw == null ? "" : raw).trim().replace(",", ".");
@@ -903,7 +919,7 @@ function locationStepHtml(d) {
    (or not) as it likes. Browser geolocation permission is asked for only
    when this button is pressed, never on page load. */
 function locationShareHtml(d) {
-  const has = typeof d.latitude === "number" && typeof d.longitude === "number";
+  const has = validLocationCoordinates(d.latitude, d.longitude);
   return `<div class="field">
     <button type="button" class="btn ghost" id="loc-share-btn">${ic("mapPin", 16)}${t("share_location")}</button>
     <p class="tiny muted mt-1" id="loc-share-status">${has ? `${t("location_updated")} (${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)})` : ""}</p>
@@ -912,9 +928,17 @@ function locationShareHtml(d) {
 function wireLocationShareButton(d, onDone) {
   const btn = document.getElementById("loc-share-btn");
   if (!btn) return;
+  const screen = store.screen, user = store.user, authUid = auth.currentUser?.uid;
+  const current = () => !store.demoActive && store.screen === screen &&
+    store.user === user && auth.currentUser?.uid === authUid &&
+    mountedLocationControl("loc-share-btn", btn) &&
+    ((screen === "signup" && store.signupStep === 2 && store.signupData === d) ||
+      (screen === "googleComplete" && store.googleStep === 2 && store.googleData === d));
   btn.addEventListener("click", async () => {
+    if (!current() || btn.disabled) return;
     btn.disabled = true;
     const loc = await tryGetLocation();
+    if (!current()) return;
     btn.disabled = false;
     const status = document.getElementById("loc-share-status");
     if (loc) {
@@ -985,13 +1009,14 @@ function signupNext(e) {
 function signupBack() { store.signupStep = Math.max(1, store.signupStep - 1); paintScreen(); }
 
 function locationPayload(d) {
+  const hasLocation = validLocationCoordinates(d.latitude, d.longitude);
   return {
     country: "India",
     state: nameFromList(locationAdapter.getStates(), d.stateCode) || null, stateCode: d.stateCode || null,
     district: nameFromList(districtsFor(d.stateCode), d.districtCode) || null, districtCode: d.districtCode || null,
     block: nameFromList(blocksFor(d.districtCode), d.blockCode) || null, blockCode: d.blockCode || null,
     village: nameFromList(villagesFor(d.blockCode), d.villageCode) || null, villageCode: d.villageCode || null,
-    latitude: d.latitude || null, longitude: d.longitude || null,
+    latitude: hasLocation ? d.latitude : null, longitude: hasLocation ? d.longitude : null,
   };
 }
 
@@ -1574,7 +1599,7 @@ function renderNearbyCenters(centers) {
 function farmerProfileCardHtml(farmer) {
   if (!farmer) return `<div class="card muted tiny">${t("loading")}</div>`;
   const row = (label, val) => `<div class="col"><span class="tiny muted">${label}</span><span>${val != null && val !== "" ? esc(val) : t("not_available")}</span></div>`;
-  const hasLoc = typeof farmer.latitude === "number" && typeof farmer.longitude === "number";
+  const hasLoc = validLocationCoordinates(farmer.latitude, farmer.longitude);
   return `<div class="card" id="farmer-profile-card">
     <div class="row gap-s"><h3 style="margin:0">${t("my_profile")}</h3><span class="spacer"></span>
       <button class="btn ghost" id="farmer-update-location">${ic("mapPin", 16)}${t("update_location")}</button></div>
@@ -1628,53 +1653,73 @@ function centerProfileCardHtml(center, profile) {
    (password change), which stays a separate nav/menu item. Always reads
    the current Firestore doc, never cached/demo data. */
 function openProfileModal() {
-  const role = store.profile.role;
-  openModal({
+  const role = store.profile?.role;
+  const scope = signedLocationScope(role);
+  if (!scope.current()) return;
+  const config = {
     title: t("my_profile"),
     body: `<div id="profile-modal-body">${loadingBlock()}</div>`,
     hideCancel: true,
     confirmText: t("close"),
     onOpen: (root) => {
+      const current = () => scope.current() && store.modal === config;
       const target = () => root.querySelector("#profile-modal-body");
       if (role === "farmer") {
-        getDoc(doc(db, "farmers", store.user.uid)).then((snap) => {
+        getDoc(doc(db, "farmers", scope.uid)).then((snap) => {
+          if (!current()) return;
           const farmer = snap.exists() ? snap.data() : null;
           const el = target(); if (el) el.innerHTML = farmerProfileCardHtml(farmer);
           const locBtn = root.querySelector("#farmer-update-location");
           if (locBtn) locBtn.addEventListener("click", async () => {
+            const locationCurrent = () => current() && mountedLocationControl("farmer-update-location", locBtn);
+            if (!locationCurrent() || locBtn.disabled) return;
             locBtn.disabled = true;
             const loc = await tryGetLocation();
-            locBtn.disabled = false;
-            if (!loc) { showToast(t("location_denied")); return; }
+            if (!locationCurrent()) return;
+            if (!loc) { locBtn.disabled = false; showToast(t("location_denied")); return; }
             try {
-              await updateDoc(doc(db, "farmers", store.user.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+              await updateDoc(doc(db, "farmers", scope.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+              if (!locationCurrent()) return;
               showToast(t("location_updated"));
               openProfileModal();
               if (store.farmerTab === "home") subscribeFarmerHome();
-            } catch (_) { showToast(t("network_error")); }
+            } catch (_) { if (locationCurrent()) showToast(t("network_error")); }
+            finally { if (locationCurrent()) locBtn.disabled = false; }
           });
-        }).catch(() => { const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
+        }).catch(() => { if (!current()) return; const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
       } else if (role === "center") {
-        getDoc(doc(db, "centers", store.profile.centerId)).then((snap) => {
+        getDoc(doc(db, "centers", scope.centerId)).then((snap) => {
+          if (!current()) return;
           const center = snap.exists() ? { id: snap.id, ...snap.data() } : null;
           const el = target(); if (el) el.innerHTML = centerProfileCardHtml(center, store.profile);
-        }).catch(() => { const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
+        }).catch(() => { if (!current()) return; const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
       } else {
         const el = target();
-        if (el) el.innerHTML = `<div class="card"><div class="grid-2">
+        if (current() && el) el.innerHTML = `<div class="card"><div class="grid-2">
           <div class="col"><span class="tiny muted">${t("official_id")}</span><span>${esc(store.profile.officialId || "")}</span></div>
           <div class="col"><span class="tiny muted">${t("full_name")}</span><span>${esc(store.profile.name || "")}</span></div>
         </div></div>`;
       }
     },
-  });
+  };
+  openModal(config);
 }
 
 function subscribeFarmerHome() {
-  getDoc(doc(db, "farmers", store.user.uid)).then((snap) => {
+  const scope = signedLocationScope("farmer");
+  if (!scope.current() || store.farmerTab !== "home") return;
+  store._unsub.centers?.();
+  let disposed = false, unsubscribe = null;
+  const current = () => !disposed && scope.current() && store.farmerTab === "home";
+  // Register disposal before the first read, so leaving the tab cancels
+  // both the pending read and any subsequent subscription.
+  store._unsub.centers = () => { disposed = true; unsubscribe?.(); };
+  getDoc(doc(db, "farmers", scope.uid)).then((snap) => {
+    if (!current()) return;
     const farmer = snap.exists() ? snap.data() : {};
     const q1 = query(collection(db, "centers"), where("districtCode", "==", farmer.districtCode), limit(20));
-    store._unsub.centers = onSnapshot(q1, (qs) => {
+    unsubscribe = onSnapshot(q1, (qs) => {
+      if (!current()) return;
       const centers = qs.docs.map((d) => {
         const c = { id: d.id, ...d.data() };
         c.distanceKm = (typeof farmer.latitude === "number" && typeof farmer.longitude === "number")
@@ -1689,7 +1734,7 @@ function subscribeFarmerHome() {
       // full Profile Card (that's avatar -> My Profile only, see
       // openProfileModal). Home just gets a small nudge to share location
       // when it's missing, since Nearest sorting depends on it.
-      const locPrompt = (typeof farmer.latitude === "number" && typeof farmer.longitude === "number") ? "" : `
+      const locPrompt = validLocationCoordinates(farmer.latitude, farmer.longitude) ? "" : `
         <div class="alert warn"><span>${t("distance_unavailable")}</span>
           <button class="btn ghost tiny" id="farmer-home-update-location" style="margin-left:auto">${ic("mapPin", 14)}${t("share_location")}</button>
         </div>`;
@@ -1698,18 +1743,22 @@ function subscribeFarmerHome() {
       document.querySelectorAll("[data-book]").forEach((b) => b.addEventListener("click", () => startBooking(b.dataset.book, centers.find((c) => c.id === b.dataset.book))));
       const locBtn = document.getElementById("farmer-home-update-location");
       if (locBtn) locBtn.addEventListener("click", async () => {
+        const locationCurrent = () => current() && mountedLocationControl("farmer-home-update-location", locBtn);
+        if (!locationCurrent() || locBtn.disabled) return;
         locBtn.disabled = true;
         const loc = await tryGetLocation();
-        locBtn.disabled = false;
-        if (!loc) { showToast(t("location_denied")); return; }
+        if (!locationCurrent()) return;
+        if (!loc) { locBtn.disabled = false; showToast(t("location_denied")); return; }
         try {
-          await updateDoc(doc(db, "farmers", store.user.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+          await updateDoc(doc(db, "farmers", scope.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+          if (!locationCurrent()) return;
           showToast(t("location_updated"));
           subscribeFarmerHome();
-        } catch (_) { showToast(t("network_error")); }
+        } catch (_) { if (locationCurrent()) showToast(t("network_error")); }
+        finally { if (locationCurrent()) locBtn.disabled = false; }
       });
-    });
-  });
+    }, () => { if (current()) paint("farmer-home", emptyState("mapPin", t("nearby_centers"), t("network_error"))); });
+  }).catch(() => { if (current()) paint("farmer-home", emptyState("mapPin", t("nearby_centers"), t("network_error"))); });
 }
 
 /* Spark-plan token booking: the farmer's own browser tab writes the token
@@ -2636,11 +2685,18 @@ async function openAddLocalPurchase() {
 }
 
 function subscribeCenterCapacity() {
-  store._unsub.center = onSnapshot(doc(db, "centers", store.profile.centerId), (snap) => {
+  const scope = signedLocationScope("center");
+  if (!scope.current() || store.centerTab !== "capacity") return;
+  store._unsub.center?.();
+  let disposed = false, unsubscribe = null;
+  const current = () => !disposed && scope.current() && store.centerTab === "capacity";
+  store._unsub.center = () => { disposed = true; unsubscribe?.(); };
+  unsubscribe = onSnapshot(doc(db, "centers", scope.centerId), (snap) => {
+    if (!current()) return;
     const c = snap.exists() ? snap.data() : {};
     store.profile.centerName = c.centerName || store.profile.centerName;
     const govActive = c.govStatus === "active";
-    const hasLoc = typeof c.latitude === "number" && typeof c.longitude === "number";
+    const hasLoc = validLocationCoordinates(c.latitude, c.longitude);
     paint("center-capacity", `<div class="grid-2">
       <div class="card"><div class="row gap-s"><span>${t("gov_capacity_label")}</span><span class="spacer"></span>
         <b>${c.capacity != null ? `${c.capacity} ${t("quintal_per_day")}` : "—"}</b></div>
@@ -2671,19 +2727,22 @@ function subscribeCenterCapacity() {
     // never on Government's behalf during registration (item 13).
     const shareBtn = document.getElementById("center-share-location");
     if (shareBtn) shareBtn.addEventListener("click", async () => {
+      const locationCurrent = () => current() && mountedLocationControl("center-share-location", shareBtn);
+      if (!locationCurrent() || shareBtn.disabled) return;
       shareBtn.disabled = true;
       const loc = await tryGetLocation();
-      shareBtn.disabled = false;
-      if (!loc) { showToast(t("location_denied")); return; }
+      if (!locationCurrent()) return;
+      if (!loc) { shareBtn.disabled = false; showToast(t("location_denied")); return; }
       try {
-        await updateDoc(doc(db, "centers", store.profile.centerId), { latitude: loc.latitude, longitude: loc.longitude });
-        showToast(t("location_shared"));
+        await updateDoc(doc(db, "centers", scope.centerId), { latitude: loc.latitude, longitude: loc.longitude });
+        if (locationCurrent()) showToast(t("location_shared"));
       } catch (e) {
-        console.error("[center-share-location] error.code:", e && e.code, "| message:", e && e.message);
+        if (!locationCurrent()) return;
+        console.error("[center-share-location] error.code:", e && e.code);
         showToast(t("network_error"));
-      }
+      } finally { if (locationCurrent()) shareBtn.disabled = false; }
     });
-  }, () => paint("center-capacity", emptyState("building", t("center_status"), t("network_error"))));
+  }, () => { if (current()) paint("center-capacity", emptyState("building", t("center_status"), t("network_error"))); });
 }
 
 function subscribeCenterNotif() {
