@@ -134,3 +134,5 @@ Set `window.KS_APP_CHECK_SITE_KEY` to a real reCAPTCHA v3 site key only after re
 `data/locations.json` is a development reference sample, not a full India dataset. Do not treat it as production location coverage until it is replaced by verified LGD-derived data.
 
 Optional location: invalid or out-of-range latitude/longitude, denied or unavailable geolocation, and synchronous location errors resolve to unavailable rather than inventing a center distance. Valid great-circle distance is rounded to one decimal, including antimeridian and opposite-side points. Run `node scripts/test_optional_location.mjs` for mocked responses; no real user location is requested.
+
+Queue previews accept only integer counters in the configured 1–8 range and integer queue counts 0–50; malformed, duplicate, inconsistent or missing queue metadata displays an unavailable estimate or position rather than a fabricated wait. A valid legacy count without a published UID list may still estimate wait, but cannot provide position. Estimates remain approximate and do not verify actual center service. Run `node scripts/test_queue_estimates.mjs`.

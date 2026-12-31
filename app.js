@@ -541,22 +541,37 @@ const OP_TIMEOUT_MS = 20000;
 const MINUTES_PER_TOKEN = 10;
 const MAX_QUEUE_PUBLISHED = 50;        // rules: queueUids.size() <= 50 (= the queue query's limit)
 
-function centerCounters(c) { return Math.max(1, Math.min(8, Number(c && c.counters) || 1)); }
-/* Wait for someone joining now (center list / booking modal). null = the
-   center has not published its queue yet -> UI shows "—", never a fake 0. */
-function centerWaitMin(c) {
-  const len = Number(c && c.queueLength);
-  if (!c || c.queueLength == null || !Number.isFinite(len)) return null;
-  return Math.ceil(len / centerCounters(c)) * MINUTES_PER_TOKEN;
+function centerCounters(c) {
+  const n = c?.counters;
+  return Number.isInteger(n) && n >= 1 && n <= 8 ? n : null;
 }
-/* 1-based position of a farmer in the center's published queue, or null. */
+function validPublishedQueue(center) {
+  const list = center?.queueUids;
+  if (!Array.isArray(list) || list.length > MAX_QUEUE_PUBLISHED ||
+      !list.every(uid => typeof uid === "string" && uid.length > 0) ||
+      new Set(list).size !== list.length) return null;
+  if (center.queueLength != null && center.queueLength !== list.length) return null;
+  return list;
+}
+/* Wait for someone joining now. Unknown or inconsistent published metadata
+   remains unavailable rather than inventing a zero-minute wait. */
+function centerWaitMin(c) {
+  const len = c?.queueLength, counters = centerCounters(c);
+  if (!Number.isInteger(len) || len < 0 || len > MAX_QUEUE_PUBLISHED || counters == null) return null;
+  if (c.queueUids != null && validPublishedQueue(c) == null) return null;
+  return Math.ceil(len / counters) * MINUTES_PER_TOKEN;
+}
+/* 1-based position of a farmer in an unambiguous published queue, or null. */
 function queuePositionOf(center, farmerId) {
-  const list = center && Array.isArray(center.queueUids) ? center.queueUids : null;
-  const i = list ? list.indexOf(farmerId) : -1;
+  const list = validPublishedQueue(center);
+  if (!list || typeof farmerId !== "string" || !farmerId) return null;
+  const i = list.indexOf(farmerId);
   return i >= 0 ? i + 1 : null;
 }
 function waitForPosition(center, pos) {
-  return pos == null ? null : Math.ceil((pos - 1) / centerCounters(center)) * MINUTES_PER_TOKEN;
+  const counters = centerCounters(center);
+  if (!Number.isInteger(pos) || pos < 1 || pos > MAX_QUEUE_PUBLISHED || counters == null) return null;
+  return Math.ceil((pos - 1) / counters) * MINUTES_PER_TOKEN;
 }
 
 function cropName(code) {
