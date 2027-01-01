@@ -8,32 +8,96 @@
    later (a Firestore collection, an API call) without changing any UI.
 
    locations.json is explicitly a SOURCE_REFERENCE_ONLY contract file: it
-   ships one clearly-labelled development sample (Uttar Pradesh →
-   Bareilly → its blocks) and an empty village list, not a full India
-   dataset. This adapter surfaces exactly that and nothing more — it does
-   not invent additional states, districts, blocks or villages. Until a
-   verified LGD import replaces development_sample with real coverage,
-   Bareilly's blocks are the only selectable location below the state
-   level, and villages are empty everywhere (see locations.json's own
-   integration_notes).
+   ships clearly-labelled development samples (Uttar Pradesh district and
+   block records) and empty village lists, not a full India dataset. This
+   adapter surfaces exactly that and nothing more — it does not invent
+   additional states, districts, blocks or villages. Villages are empty
+   until verified records are imported (see integration_notes).
 */
 
 let raw = null;
 let loadPromise = null;
+let failed = false;
+
+function validData(json) {
+  const state = json && json.development_sample && json.development_sample.state;
+  const validRow = (row) => row && typeof row.code === "string" && row.code.length > 0 && row.code === row.code.trim() &&
+    typeof row.name_en === "string" && row.name_en.trim() &&
+    (row.name_local == null || typeof row.name_local === "string");
+  if (!validRow(state)) return false;
+  const districts = state.districts != null ? state.districts : (state.district ? [state.district] : []);
+  if (!Array.isArray(districts)) return false;
+  const districtCodes = new Set();
+  const blockCodes = new Set();
+  for (const district of districts) {
+    // Codes are selection keys, so duplicate or whitespace-padded keys
+    // must never make the reference list appear ready.
+    if (!validRow(district) || districtCodes.has(district.code)) return false;
+    districtCodes.add(district.code);
+    if (district.blocks == null) continue;
+    if (!Array.isArray(district.blocks)) return false;
+    for (const block of district.blocks) {
+      if (!validRow(block) || blockCodes.has(block.code)) return false;
+      blockCodes.add(block.code);
+    }
+  }
+  return true;
+}
+
+// ready() is coalesced and may expose the resolved reference snapshot.
+// Freeze nested records too, so a caller cannot change validated selection
+// keys while other screens are using them. Public getters return new rows.
+function freezeReference(json) {
+  const pending = [json];
+  const seen = new WeakSet();
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    Object.freeze(value);
+    for (const child of Object.values(value)) pending.push(child);
+  }
+  return json;
+}
 
 function load() {
   if (loadPromise) return loadPromise;
-  loadPromise = fetch("./data/locations.json")
-    .then((r) => r.json())
-    .then((json) => { raw = json; return json; })
-    .catch((err) => { raw = null; throw err; });
+  failed = false;
+  const controller = new AbortController();
+  let timer;
+  const request = Promise.resolve()
+    .then(() => fetch("./data/locations.json", {signal: controller.signal}))
+    .then((r) => {
+      if (!r.ok) throw new Error("Reference data request failed");
+      return r.json();
+    });
+  // Bound both response headers and body decoding. Only the race winner
+  // may publish the validated snapshot even if a late request ignores abort.
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("Reference data request timed out"));
+      controller.abort();
+    }, 10000);
+  });
+  loadPromise = Promise.race([request, deadline])
+    .then((json) => {
+      if (!validData(json)) throw new Error("Invalid reference data");
+      raw = freezeReference(json);
+      return raw;
+    })
+    .catch((err) => {
+      raw = null;
+      failed = true;
+      loadPromise = null;
+      throw err;
+    })
+    .finally(() => clearTimeout(timer));
   return loadPromise;
 }
 
-/** Resolves once locations.json has been fetched and parsed. Call and
- *  await/​.then this before relying on the getters below returning data. */
 export function ready() { return load(); }
 export function isReady() { return raw !== null; }
+export function hasFailed() { return failed; }
 
 function sampleState() { return raw && raw.development_sample ? raw.development_sample.state : null; }
 

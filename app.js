@@ -11,17 +11,49 @@ import {
 import * as locationAdapter from "./data/locationAdapter.js";
 import * as cropsAdapter from "./data/cropsAdapter.js";
 
-/* Both data adapters fetch their JSON once, in parallel, right away.
-   Local static files resolve near-instantly, but if a screen that needs
-   them (signup step 2/3, the Google first-time profile, center
-   registration) is somehow reached before they land, it renders a brief
-   loading note and repaints itself the moment this resolves — never a
-   silent empty state pretending the data doesn't exist. */
-Promise.all([locationAdapter.ready(), cropsAdapter.ready()]).then(() => {
-  const onDataScreen = store.screen === "signup" || store.screen === "googleComplete"
-    || (store.screen === "gov" && store.govTab === "register");
-  if (onDataScreen) paintScreen();
-}).catch(() => {});
+/* Each reference file settles independently. Only repopulate its own
+   placeholder, leaving unrelated fields and selections untouched. */
+loadReferenceData("location");
+loadReferenceData("crops");
+
+function referenceAdapter(kind) {
+  return kind === "location" ? locationAdapter : cropsAdapter;
+}
+function loadReferenceData(kind) {
+  return referenceAdapter(kind).ready().then(
+    () => refreshReferencePlaceholder(kind),
+    () => refreshReferencePlaceholder(kind)
+  );
+}
+function referencePendingHtml(kind) {
+  const failed = referenceAdapter(kind).hasFailed();
+  return `<div data-reference-pending="${kind}">
+    <p class="tiny muted" role="status">${t(failed ? "reference_load_failed" : "loading")}</p>
+    ${failed ? `<button type="button" class="link-btn" data-reference-retry="${kind}">${t("reference_retry")}</button>` : ""}
+  </div>`;
+}
+function refreshReferencePlaceholder(kind) {
+  const marker = document.querySelector(`[data-reference-pending="${kind}"]`);
+  if (!marker) return; // the user navigated elsewhere, or it already loaded
+  const d = store.screen === "signup" ? store.signupData :
+    store.screen === "googleComplete" ? store.googleData :
+    store.screen === "gov" && store.govTab === "register" ? store.centerRegisterData : null;
+  if (!d || store.demoActive) return;
+  marker.outerHTML = kind === "location" ? locationStepHtml(d) : cropsStepHtml(d.crops || []);
+  wireReferenceRetry(kind);
+}
+function wireReferenceRetry(kind) {
+  const button = document.querySelector(`[data-reference-retry="${kind}"]`);
+  if (!button) return;
+  button.onclick = () => {
+    button.disabled = true;
+    button.textContent = t("loading");
+    loadReferenceData(kind);
+    // ready() clears the old failure state; replace the retry button with
+    // the pending status immediately, including for a cached in-flight load.
+    refreshReferencePlaceholder(kind);
+  };
+}
 
 /* ============================== icons ============================== */
 const ICONS = {
@@ -77,6 +109,7 @@ const I18N = {
     full_name: "पूरा नाम", state: "राज्य", district: "ज़िला", block: "ब्लॉक", village: "गाँव",
     select_state: "राज्य चुनें", select_district: "ज़िला चुनें", select_block: "ब्लॉक चुनें", select_village: "गाँव चुनें",
     location_data_pending: "इस ज़िले/ब्लॉक के लिए डेटा अभी जोड़ा जाना बाकी है", loading: "लोड हो रहा है…",
+    reference_load_failed: "सूची लोड नहीं हो सकी। फिर कोशिश करें।", reference_retry: "फिर कोशिश करें",
     main_crops: "मुख्य फ़सलें", main_crops_hint: "एक या अधिक फ़सलें चुनें", accept_terms: "मैं नियम व शर्तें स्वीकार करता/करती हूँ",
     signup_step1: "मूल जानकारी", signup_step2: "स्थान", signup_step3: "मुख्य फ़सलें", signup_step4: "सत्यापन",
     continue_with_google: "Google से जारी रखें", or_divider: "या",
@@ -115,6 +148,7 @@ const I18N = {
     faq_payment: "भुगतान की स्थिति कैसे देखें?", faq_payment_a: "'पिछली खरीद' में हर रिकॉर्ड की भुगतान स्थिति दिखती है।",
     faq_reset: "पासवर्ड कैसे रीसेट करें?", faq_reset_a: "लॉगिन पेज पर 'पासवर्ड भूल गए?' से OTP के ज़रिए रीसेट करें।",
     contact_help: "संपर्क / सहायता", contact_note: "आपके केंद्र का हेल्प नंबर व्यवस्थापन सेटिंग से जोड़ा जाएगा।",
+    queue_read_failed: "कतार लोड नहीं हो सकी। इस टैब को फिर खोलें।",
     queue_title: "आज की कतार", no_queue: "कतार खाली है", no_queue_desc: "अभी कोई किसान प्रतीक्षा में नहीं है।",
     mark_served: "पूर्ण करें", mark_noshow: "अनुपस्थित", weight: "वज़न (क्विंटल)",
     center_status: "केंद्र स्थिति", counters: "काउंटर", capacity_today: "आज की क्षमता",
@@ -154,8 +188,9 @@ const I18N = {
     demo_active_token_exists: "आपके पास पहले से एक सक्रिय डेमो टोकन है।",
     demo_advance_queue: "कतार आगे बढ़ाएँ (डेमो)", demo_your_turn: "आपकी बारी है!",
     demo_notif_booked: "आपका टोकन {center} पर बुक हो गया है।", demo_notif_cancelled: "आपका टोकन रद्द कर दिया गया है।",
-    demo_notif_served: "{center} पर आपकी खरीद दर्ज हो गई है।", demo_notif_noshow: "{center} पर आपका टोकन नो-शो के रूप में चिह्नित किया गया।",
+    demo_center_notif_served: "{farmer} का डेमो टोकन पूरा चिह्नित किया गया।", demo_center_notif_noshow: "{farmer} का डेमो टोकन नो-शो चिह्नित किया गया।",
     demo_notif_purchase: "{crop} की खरीद ₹{amount} में दर्ज की गई।",
+    demo_err_amount_min: "कुल राशि कम से कम ₹0.01 होनी चाहिए।",
     demo_add_purchase: "स्थानीय खरीद जोड़ें (डेमो)", demo_crop: "फ़सल", demo_weight: "मात्रा (क्विंटल)", demo_rate: "दर (₹/क्विंटल)",
     demo_center_open: "केंद्र खुला है", demo_center_closed: "केंद्र बंद है", demo_toggle_status: "स्थिति बदलें (डेमो)",
     demo_farmer_profile: "किसान प्रोफ़ाइल (डेमो)", demo_land: "भूमि", demo_main_crops: "मुख्य फ़सलें",
@@ -230,6 +265,7 @@ const I18N = {
     full_name: "Full name", state: "State", district: "District", block: "Block", village: "Village",
     select_state: "Select state", select_district: "Select district", select_block: "Select block", select_village: "Select village",
     location_data_pending: "Data for this district/block hasn't been added yet", loading: "Loading…",
+    reference_load_failed: "The list could not be loaded. Please try again.", reference_retry: "Try again",
     main_crops: "Main crops", main_crops_hint: "Choose one or more crops", accept_terms: "I accept the terms and conditions",
     signup_step1: "Basic details", signup_step2: "Location", signup_step3: "Main crops", signup_step4: "Verification",
     continue_with_google: "Continue with Google", or_divider: "or",
@@ -268,6 +304,7 @@ const I18N = {
     faq_payment: "How do I check payment status?", faq_payment_a: "Payment status is shown against every record in Purchase history.",
     faq_reset: "How do I reset my password?", faq_reset_a: "Use 'Forgot password?' on the login page to reset via OTP.",
     contact_help: "Contact / support", contact_note: "Your center's help number will be added from configuration.",
+    queue_read_failed: "The queue could not be loaded. Reopen this tab to retry.",
     queue_title: "Today's queue", no_queue: "Queue is empty", no_queue_desc: "No farmer is waiting right now.",
     mark_served: "Mark served", mark_noshow: "No-show", weight: "Weight (quintal)",
     center_status: "Center status", counters: "Counters", capacity_today: "Today's capacity",
@@ -307,8 +344,9 @@ const I18N = {
     demo_active_token_exists: "You already have an active demo token.",
     demo_advance_queue: "Advance queue (Demo)", demo_your_turn: "It's your turn!",
     demo_notif_booked: "Your token at {center} is booked.", demo_notif_cancelled: "Your token has been cancelled.",
-    demo_notif_served: "Your purchase at {center} has been recorded.", demo_notif_noshow: "Your token at {center} was marked no-show.",
+    demo_center_notif_served: "Marked {farmer}'s demo token as served.", demo_center_notif_noshow: "Marked {farmer}'s demo token as no-show.",
     demo_notif_purchase: "Purchase of {crop} recorded for ₹{amount}.",
+    demo_err_amount_min: "Total amount must be at least ₹0.01.",
     demo_add_purchase: "Add local purchase (Demo)", demo_crop: "Crop", demo_weight: "Quantity (quintal)", demo_rate: "Rate (₹/quintal)",
     demo_center_open: "Center is open", demo_center_closed: "Center is closed", demo_toggle_status: "Toggle status (Demo)",
     demo_farmer_profile: "Farmer profile (Demo)", demo_land: "Land", demo_main_crops: "Main crops",
@@ -505,22 +543,37 @@ const OP_TIMEOUT_MS = 20000;
 const MINUTES_PER_TOKEN = 10;
 const MAX_QUEUE_PUBLISHED = 50;        // rules: queueUids.size() <= 50 (= the queue query's limit)
 
-function centerCounters(c) { return Math.max(1, Math.min(8, Number(c && c.counters) || 1)); }
-/* Wait for someone joining now (center list / booking modal). null = the
-   center has not published its queue yet -> UI shows "—", never a fake 0. */
-function centerWaitMin(c) {
-  const len = Number(c && c.queueLength);
-  if (!c || c.queueLength == null || !Number.isFinite(len)) return null;
-  return Math.ceil(len / centerCounters(c)) * MINUTES_PER_TOKEN;
+function centerCounters(c) {
+  const n = c?.counters;
+  return Number.isInteger(n) && n >= 1 && n <= 8 ? n : null;
 }
-/* 1-based position of a farmer in the center's published queue, or null. */
+function validPublishedQueue(center) {
+  const list = center?.queueUids;
+  if (!Array.isArray(list) || list.length > MAX_QUEUE_PUBLISHED ||
+      !list.every(uid => typeof uid === "string" && uid.length > 0) ||
+      new Set(list).size !== list.length) return null;
+  if (center.queueLength != null && center.queueLength !== list.length) return null;
+  return list;
+}
+/* Wait for someone joining now. Unknown or inconsistent published metadata
+   remains unavailable rather than inventing a zero-minute wait. */
+function centerWaitMin(c) {
+  const len = c?.queueLength, counters = centerCounters(c);
+  if (!Number.isInteger(len) || len < 0 || len > MAX_QUEUE_PUBLISHED || counters == null) return null;
+  if (c.queueUids != null && validPublishedQueue(c) == null) return null;
+  return Math.ceil(len / counters) * MINUTES_PER_TOKEN;
+}
+/* 1-based position of a farmer in an unambiguous published queue, or null. */
 function queuePositionOf(center, farmerId) {
-  const list = center && Array.isArray(center.queueUids) ? center.queueUids : null;
-  const i = list ? list.indexOf(farmerId) : -1;
+  const list = validPublishedQueue(center);
+  if (!list || typeof farmerId !== "string" || !farmerId) return null;
+  const i = list.indexOf(farmerId);
   return i >= 0 ? i + 1 : null;
 }
 function waitForPosition(center, pos) {
-  return pos == null ? null : Math.ceil((pos - 1) / centerCounters(center)) * MINUTES_PER_TOKEN;
+  const counters = centerCounters(center);
+  if (!Number.isInteger(pos) || pos < 1 || pos > MAX_QUEUE_PUBLISHED || counters == null) return null;
+  return Math.ceil((pos - 1) / counters) * MINUTES_PER_TOKEN;
 }
 
 function cropName(code) {
@@ -538,13 +591,18 @@ function cropName(code) {
 /* Real great-circle distance between two lat/lng points, in km, rounded to
    1 decimal. Returns null if either point is missing — the UI must then
    show "Distance unavailable", never a fake number. No paid Maps API. */
+function validLocationCoordinates(lat, lon) {
+  return typeof lat === "number" && Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+    typeof lon === "number" && Number.isFinite(lon) && Math.abs(lon) <= 180;
+}
 function haversineKm(lat1, lon1, lat2, lon2) {
-  if (![lat1, lon1, lat2, lon2].every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+  if (!validLocationCoordinates(lat1, lon1) || !validLocationCoordinates(lat2, lon2)) return null;
   const R = 6371; // Earth's mean radius, km
   const toRad = (d) => (d * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const bounded = Math.max(0, Math.min(1, a)); // rounding near antipodal points
+  const c = 2 * Math.atan2(Math.sqrt(bounded), Math.sqrt(1 - bounded));
   return Math.round(R * c * 10) / 10;
 }
 /* Best-effort browser geolocation. Always resolves (never rejects) so a
@@ -552,13 +610,37 @@ function haversineKm(lat1, lon1, lat2, lon2) {
    location is optional everywhere it's used, never required to proceed. */
 function tryGetLocation() {
   return new Promise((resolve) => {
-    if (!("geolocation" in navigator)) { resolve(null); return; }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-      () => resolve(null),
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
-    );
+    try {
+      const location = typeof navigator === "undefined" ? null : navigator.geolocation;
+      if (typeof location?.getCurrentPosition !== "function") { resolve(null); return; }
+      location.getCurrentPosition(
+        (pos) => {
+          try {
+            const {latitude, longitude} = pos?.coords || {};
+            resolve(validLocationCoordinates(latitude, longitude) ? {latitude, longitude} : null);
+          } catch (_) { resolve(null); }
+        },
+        () => resolve(null),
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+      );
+    } catch (_) { resolve(null); }
   });
+}
+/* A permission dialog or asynchronous profile read can outlive a screen
+   and even an authentication session. Bind each location action to the
+   original account and the still-mounted control, not the account active
+   when the browser eventually returns a location. */
+function signedLocationScope(role) {
+  const user = store.user, profile = store.profile, screen = store.screen;
+  const uid = user?.uid, centerId = profile?.centerId;
+  const current = () => !!uid && !store.demoActive && store.user === user &&
+    auth.currentUser?.uid === uid && store.profile === profile &&
+    profile?.role === role && store.screen === screen && screen === role &&
+    (role !== "center" || (!!centerId && profile.centerId === centerId));
+  return { uid, centerId, current };
+}
+function mountedLocationControl(id, control) {
+  return !!control && control.isConnected && document.getElementById(id) === control;
 }
 /* Positive number, at most 2 decimals, <= max. Returns the number or null. */
 function parsePositive2dp(raw, max) {
@@ -608,8 +690,17 @@ function govEmail(officialId) { return `${officialId.trim().toLowerCase()}@g.kis
 // to submit.
 let pendingLoginRole = null;
 let profileProvisioningUid = null;
+let authProfileGeneration = 0;
 
 onAuthStateChanged(auth, async (user) => {
+  // A queued callback or slow profile read may belong to a previous Auth
+  // event. Never let it publish a dashboard or sign out the newer account.
+  const uid = user?.uid ?? null;
+  if ((auth.currentUser?.uid ?? null) !== uid) return;
+  const generation = ++authProfileGeneration;
+  const current = () => generation === authProfileGeneration
+    && (auth.currentUser?.uid ?? null) === uid
+    && !store.demoActive && store.screen !== "forgot";
   // Demo Mode is fully isolated from Firebase: whatever this listener is
   // about to do (read Firestore, change store.screen) never runs while a
   // demo is open, so it can never overwrite demo state or leak a real
@@ -624,7 +715,15 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   detachAllListeners();
-  if (!user) { store.user = null; store.profile = null; store.screen = "login"; mount(); return; }
+  // The modal root sits outside the screen container. Remove stale
+  // session-owned details and actions before switching identities.
+  store.modal = null; store.accountOpen = false;
+  paint("modal-root", "");
+  if (!user) {
+    store.user = null; store.profile = null; store.googleProfile = null;
+    store.forcePasswordChange = false;
+    store.screen = "login"; mount(); return;
+  }
 
   // Prevent the Auth listener from racing the two Firestore profile writes
   // performed immediately after new-account creation.
@@ -633,11 +732,19 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
+  // Retire a previous role screen and its profile while checking the
+  // current identity. The signup provisioning branch above is unchanged.
+  const priorRoleScreen = ["farmer", "center", "gov", "forcePassword", "googleComplete"].includes(store.screen);
+  store.user = null; store.profile = null; store.googleProfile = null;
+  store.forcePasswordChange = false;
+  if (priorRoleScreen) { store.screen = "loading"; mount(); }
+  const requestedRole = pendingLoginRole;
   try {
     const snap = await getDoc(doc(db, "users", user.uid));
+    if (!current() || profileProvisioningUid === uid) return;
     if (!snap.exists()) {
       const isGoogle = user.providerData.some((p) => p.providerId === "google.com");
-      if (isGoogle && (pendingLoginRole === null || pendingLoginRole === "farmer")) {
+      if (isGoogle && (requestedRole === null || requestedRole === "farmer")) {
         store.user = user;
         store.googleProfile = { uid: user.uid, name: user.displayName || "", email: user.email || "", photo: user.photoURL || "" };
         store.screen = "googleComplete";
@@ -646,20 +753,21 @@ onAuthStateChanged(auth, async (user) => {
         return;
       }
       pendingLoginRole = null;
-      store.user = user; store.screen = "login"; mount(); return;
+      store.screen = "login"; mount(); return;
     }
 
     const profile = snap.data();
-    if (pendingLoginRole && profile.role !== pendingLoginRole) {
+    if (requestedRole && profile.role !== requestedRole) {
       pendingLoginRole = null;
-      await signOut(auth);
-      store.screen = "login";
       store.crossRoleLoginError = true;
-      mount();
+      // The null-user Auth event owns the signed-out screen. Do not route
+      // after await, which could replace a new session's dashboard.
+      await signOut(auth);
       return;
     }
 
     pendingLoginRole = null;
+    store.crossRoleLoginError = false;
     store.user = user; store.profile = profile;
     store.lang = store.profile.language || store.lang;
     store.theme = store.profile.theme || store.theme;
@@ -668,7 +776,9 @@ onAuthStateChanged(auth, async (user) => {
     store.screen = store.forcePasswordChange ? "forcePassword" : store.profile.role;
     mount();
   } catch (e) {
+    if (!current() || profileProvisioningUid === uid) return;
     pendingLoginRole = null;
+    store.user = null; store.profile = null;
     store.screen = "login"; mount();
   }
 });
@@ -810,7 +920,7 @@ function locationSelectHtml(name, label, options, value, disabled) {
     </select></div>`;
 }
 function locationStepHtml(d) {
-  if (!locationAdapter.isReady()) return `<p class="tiny muted">${t("loading")}</p>`;
+  if (!locationAdapter.isReady()) return referencePendingHtml("location");
   const states = locationAdapter.getStates();
   const districts = districtsFor(d.stateCode);
   const blocks = districts.length ? blocksFor(d.districtCode) : [];
@@ -837,7 +947,7 @@ function locationStepHtml(d) {
    (or not) as it likes. Browser geolocation permission is asked for only
    when this button is pressed, never on page load. */
 function locationShareHtml(d) {
-  const has = typeof d.latitude === "number" && typeof d.longitude === "number";
+  const has = validLocationCoordinates(d.latitude, d.longitude);
   return `<div class="field">
     <button type="button" class="btn ghost" id="loc-share-btn">${ic("mapPin", 16)}${t("share_location")}</button>
     <p class="tiny muted mt-1" id="loc-share-status">${has ? `${t("location_updated")} (${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)})` : ""}</p>
@@ -846,9 +956,17 @@ function locationShareHtml(d) {
 function wireLocationShareButton(d, onDone) {
   const btn = document.getElementById("loc-share-btn");
   if (!btn) return;
+  const screen = store.screen, user = store.user, authUid = auth.currentUser?.uid;
+  const current = () => !store.demoActive && store.screen === screen &&
+    store.user === user && auth.currentUser?.uid === authUid &&
+    mountedLocationControl("loc-share-btn", btn) &&
+    ((screen === "signup" && store.signupStep === 2 && store.signupData === d) ||
+      (screen === "googleComplete" && store.googleStep === 2 && store.googleData === d));
   btn.addEventListener("click", async () => {
+    if (!current() || btn.disabled) return;
     btn.disabled = true;
     const loc = await tryGetLocation();
+    if (!current()) return;
     btn.disabled = false;
     const status = document.getElementById("loc-share-status");
     if (loc) {
@@ -861,14 +979,16 @@ function wireLocationShareButton(d, onDone) {
   });
 }
 function wireLocationSelects(root, onChange) {
-  root.querySelectorAll("[data-loc-level]").forEach((sel) => {
-    sel.addEventListener("change", () => onChange(sel.dataset.locLevel, sel.value));
+  // Bind to the stable form so controls arriving after a retry are handled.
+  root.addEventListener("change", (event) => {
+    const sel = event.target;
+    if (sel.matches("[data-loc-level]")) onChange(sel.dataset.locLevel, sel.value);
   });
 }
 
 /* ---- main crops multi-select, grouped by category from crops.json ---- */
 function cropsStepHtml(selected) {
-  if (!cropsAdapter.isReady()) return `<p class="tiny muted">${t("loading")}</p>`;
+  if (!cropsAdapter.isReady()) return referencePendingHtml("crops");
   const groups = cropsAdapter.getCropsByCategory();
   return `<p class="tiny muted mb-1">${t("main_crops_hint")}</p>
     ${groups.map((g) => `
@@ -917,13 +1037,14 @@ function signupNext(e) {
 function signupBack() { store.signupStep = Math.max(1, store.signupStep - 1); paintScreen(); }
 
 function locationPayload(d) {
+  const hasLocation = validLocationCoordinates(d.latitude, d.longitude);
   return {
     country: "India",
     state: nameFromList(locationAdapter.getStates(), d.stateCode) || null, stateCode: d.stateCode || null,
     district: nameFromList(districtsFor(d.stateCode), d.districtCode) || null, districtCode: d.districtCode || null,
     block: nameFromList(blocksFor(d.districtCode), d.blockCode) || null, blockCode: d.blockCode || null,
     village: nameFromList(villagesFor(d.blockCode), d.villageCode) || null, villageCode: d.villageCode || null,
-    latitude: d.latitude || null, longitude: d.longitude || null,
+    latitude: hasLocation ? d.latitude : null, longitude: hasLocation ? d.longitude : null,
   };
 }
 
@@ -1113,9 +1234,9 @@ function wireLoginForm() {
   const handlers = { farmer: handleFarmerLogin, center: handleCenterLogin, gov: handleGovLogin };
   form.addEventListener("submit", handlers[store.authTab]);
   const goForgot = document.getElementById("go-forgot");
-  if (goForgot) goForgot.addEventListener("click", () => { store.screen = "forgot"; store.forgotStep = "identify"; paintScreen(); });
+  if (goForgot) goForgot.addEventListener("click", () => { authProfileGeneration++; store.screen = "forgot"; store.forgotStep = "identify"; paintScreen(); });
   const goSignup = document.getElementById("go-signup");
-  if (goSignup) goSignup.addEventListener("click", () => { store.screen = "signup"; store.signupStep = 1; paintScreen(); });
+  if (goSignup) goSignup.addEventListener("click", () => { authProfileGeneration++; store.screen = "signup"; store.signupStep = 1; paintScreen(); });
   const goGoogle = document.getElementById("go-google");
   if (goGoogle) goGoogle.addEventListener("click", handleGoogleLogin);
   const refresh = document.getElementById("captcha-refresh");
@@ -1506,7 +1627,7 @@ function renderNearbyCenters(centers) {
 function farmerProfileCardHtml(farmer) {
   if (!farmer) return `<div class="card muted tiny">${t("loading")}</div>`;
   const row = (label, val) => `<div class="col"><span class="tiny muted">${label}</span><span>${val != null && val !== "" ? esc(val) : t("not_available")}</span></div>`;
-  const hasLoc = typeof farmer.latitude === "number" && typeof farmer.longitude === "number";
+  const hasLoc = validLocationCoordinates(farmer.latitude, farmer.longitude);
   return `<div class="card" id="farmer-profile-card">
     <div class="row gap-s"><h3 style="margin:0">${t("my_profile")}</h3><span class="spacer"></span>
       <button class="btn ghost" id="farmer-update-location">${ic("mapPin", 16)}${t("update_location")}</button></div>
@@ -1560,53 +1681,73 @@ function centerProfileCardHtml(center, profile) {
    (password change), which stays a separate nav/menu item. Always reads
    the current Firestore doc, never cached/demo data. */
 function openProfileModal() {
-  const role = store.profile.role;
-  openModal({
+  const role = store.profile?.role;
+  const scope = signedLocationScope(role);
+  if (!scope.current()) return;
+  const config = {
     title: t("my_profile"),
     body: `<div id="profile-modal-body">${loadingBlock()}</div>`,
     hideCancel: true,
     confirmText: t("close"),
     onOpen: (root) => {
+      const current = () => scope.current() && store.modal === config;
       const target = () => root.querySelector("#profile-modal-body");
       if (role === "farmer") {
-        getDoc(doc(db, "farmers", store.user.uid)).then((snap) => {
+        getDoc(doc(db, "farmers", scope.uid)).then((snap) => {
+          if (!current()) return;
           const farmer = snap.exists() ? snap.data() : null;
           const el = target(); if (el) el.innerHTML = farmerProfileCardHtml(farmer);
           const locBtn = root.querySelector("#farmer-update-location");
           if (locBtn) locBtn.addEventListener("click", async () => {
+            const locationCurrent = () => current() && mountedLocationControl("farmer-update-location", locBtn);
+            if (!locationCurrent() || locBtn.disabled) return;
             locBtn.disabled = true;
             const loc = await tryGetLocation();
-            locBtn.disabled = false;
-            if (!loc) { showToast(t("location_denied")); return; }
+            if (!locationCurrent()) return;
+            if (!loc) { locBtn.disabled = false; showToast(t("location_denied")); return; }
             try {
-              await updateDoc(doc(db, "farmers", store.user.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+              await updateDoc(doc(db, "farmers", scope.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+              if (!locationCurrent()) return;
               showToast(t("location_updated"));
               openProfileModal();
               if (store.farmerTab === "home") subscribeFarmerHome();
-            } catch (_) { showToast(t("network_error")); }
+            } catch (_) { if (locationCurrent()) showToast(t("network_error")); }
+            finally { if (locationCurrent()) locBtn.disabled = false; }
           });
-        }).catch(() => { const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
+        }).catch(() => { if (!current()) return; const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
       } else if (role === "center") {
-        getDoc(doc(db, "centers", store.profile.centerId)).then((snap) => {
+        getDoc(doc(db, "centers", scope.centerId)).then((snap) => {
+          if (!current()) return;
           const center = snap.exists() ? { id: snap.id, ...snap.data() } : null;
           const el = target(); if (el) el.innerHTML = centerProfileCardHtml(center, store.profile);
-        }).catch(() => { const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
+        }).catch(() => { if (!current()) return; const el = target(); if (el) el.innerHTML = `<div class="card muted tiny">${t("err_unknown")}</div>`; });
       } else {
         const el = target();
-        if (el) el.innerHTML = `<div class="card"><div class="grid-2">
+        if (current() && el) el.innerHTML = `<div class="card"><div class="grid-2">
           <div class="col"><span class="tiny muted">${t("official_id")}</span><span>${esc(store.profile.officialId || "")}</span></div>
           <div class="col"><span class="tiny muted">${t("full_name")}</span><span>${esc(store.profile.name || "")}</span></div>
         </div></div>`;
       }
     },
-  });
+  };
+  openModal(config);
 }
 
 function subscribeFarmerHome() {
-  getDoc(doc(db, "farmers", store.user.uid)).then((snap) => {
+  const scope = signedLocationScope("farmer");
+  if (!scope.current() || store.farmerTab !== "home") return;
+  store._unsub.centers?.();
+  let disposed = false, unsubscribe = null;
+  const current = () => !disposed && scope.current() && store.farmerTab === "home";
+  // Register disposal before the first read, so leaving the tab cancels
+  // both the pending read and any subsequent subscription.
+  store._unsub.centers = () => { disposed = true; unsubscribe?.(); };
+  getDoc(doc(db, "farmers", scope.uid)).then((snap) => {
+    if (!current()) return;
     const farmer = snap.exists() ? snap.data() : {};
     const q1 = query(collection(db, "centers"), where("districtCode", "==", farmer.districtCode), limit(20));
-    store._unsub.centers = onSnapshot(q1, (qs) => {
+    unsubscribe = onSnapshot(q1, (qs) => {
+      if (!current()) return;
       const centers = qs.docs.map((d) => {
         const c = { id: d.id, ...d.data() };
         c.distanceKm = (typeof farmer.latitude === "number" && typeof farmer.longitude === "number")
@@ -1621,7 +1762,7 @@ function subscribeFarmerHome() {
       // full Profile Card (that's avatar -> My Profile only, see
       // openProfileModal). Home just gets a small nudge to share location
       // when it's missing, since Nearest sorting depends on it.
-      const locPrompt = (typeof farmer.latitude === "number" && typeof farmer.longitude === "number") ? "" : `
+      const locPrompt = validLocationCoordinates(farmer.latitude, farmer.longitude) ? "" : `
         <div class="alert warn"><span>${t("distance_unavailable")}</span>
           <button class="btn ghost tiny" id="farmer-home-update-location" style="margin-left:auto">${ic("mapPin", 14)}${t("share_location")}</button>
         </div>`;
@@ -1630,18 +1771,22 @@ function subscribeFarmerHome() {
       document.querySelectorAll("[data-book]").forEach((b) => b.addEventListener("click", () => startBooking(b.dataset.book, centers.find((c) => c.id === b.dataset.book))));
       const locBtn = document.getElementById("farmer-home-update-location");
       if (locBtn) locBtn.addEventListener("click", async () => {
+        const locationCurrent = () => current() && mountedLocationControl("farmer-home-update-location", locBtn);
+        if (!locationCurrent() || locBtn.disabled) return;
         locBtn.disabled = true;
         const loc = await tryGetLocation();
-        locBtn.disabled = false;
-        if (!loc) { showToast(t("location_denied")); return; }
+        if (!locationCurrent()) return;
+        if (!loc) { locBtn.disabled = false; showToast(t("location_denied")); return; }
         try {
-          await updateDoc(doc(db, "farmers", store.user.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+          await updateDoc(doc(db, "farmers", scope.uid), { latitude: loc.latitude, longitude: loc.longitude, updatedAt: serverTimestamp() });
+          if (!locationCurrent()) return;
           showToast(t("location_updated"));
           subscribeFarmerHome();
-        } catch (_) { showToast(t("network_error")); }
+        } catch (_) { if (locationCurrent()) showToast(t("network_error")); }
+        finally { if (locationCurrent()) locBtn.disabled = false; }
       });
-    });
-  });
+    }, () => { if (current()) paint("farmer-home", emptyState("mapPin", t("nearby_centers"), t("network_error"))); });
+  }).catch(() => { if (current()) paint("farmer-home", emptyState("mapPin", t("nearby_centers"), t("network_error"))); });
 }
 
 /* Spark-plan token booking: the farmer's own browser tab writes the token
@@ -2096,7 +2241,11 @@ function subscribeCenterQueue() {
   // Government's client-side registration flow (see wireGovRegister) — is
   // the center's real business ID. The center's Auth uid (store.user.uid)
   // is a different value and must never be used as a centerId anywhere.
-  const q1 = query(collection(db, "tokens"), where("centerId", "==", store.profile.centerId), where("status", "==", "waiting"), orderBy("createdAt", "asc"), limit(MAX_QUEUE_PUBLISHED));
+  const centerId = store.profile.centerId, ownerUid = store.user?.uid;
+  let disposed = false, listenerFailed = false;
+  const current = () => !disposed && !!ownerUid && store.user?.uid === ownerUid
+    && store.profile?.centerId === centerId;
+  const q1 = query(collection(db, "tokens"), where("centerId", "==", centerId), where("status", "==", "waiting"), orderBy("createdAt", "asc"), limit(MAX_QUEUE_PUBLISHED));
 
   /* Publishes the queue to centers/{centerId} (queueUids, queueLength) so
      farmers can see their position / the wait. Only the center can write
@@ -2105,6 +2254,7 @@ function subscribeCenterQueue() {
      open; if nobody has it open the numbers go stale — see the notes. */
   let latestDocs = null, latestCenter = null, lastSig = null, retries = 0, retryTimer = null;
   const setSync = (ok, detail) => {
+    if (!current()) return;
     const el = document.getElementById("queue-sync");
     if (!el) return;
     el.innerHTML = ok
@@ -2112,8 +2262,7 @@ function subscribeCenterQueue() {
       : `<div class="alert danger" role="alert">${ic("alert")}<span>${esc(t("queue_sync_fail").replace("{code}", String(detail)))}${detail === "permission-denied" ? " " + esc(t("queue_sync_hint")) : ""}</span></div>`;
   };
   const publishQueue = () => {
-    if (!latestDocs) return;
-    if (latestCenter && latestCenter.govStatus !== "active") return;
+    if (!current() || listenerFailed || !latestDocs || latestCenter?.govStatus !== "active") return;
     const uids = latestDocs.map((d) => d.data().farmerId).filter((x) => typeof x === "string");
     const patch = { queueUids: uids, queueLength: uids.length };
     const sig = JSON.stringify(patch);
@@ -2121,23 +2270,36 @@ function subscribeCenterQueue() {
     if (already) { lastSig = sig; setSync(true, uids.length); return; }
     if (sig === lastSig) return;
     lastSig = sig;
-    updateDoc(doc(db, "centers", store.profile.centerId), patch).then(() => {
+    updateDoc(doc(db, "centers", centerId), patch).then(() => {
+      if (!current() || listenerFailed || latestCenter?.govStatus !== "active" || lastSig !== sig) return;
       retries = 0;
       setSync(true, uids.length);
     }).catch((e) => {
+      if (!current() || listenerFailed || latestCenter?.govStatus !== "active" || lastSig !== sig) return;
       lastSig = null;   // a rejected write rolls the local doc back; retry instead of staying stale
-      console.error("[publishQueue] TEMP diagnostic — error.code:", e && e.code, "| error.message:", e && e.message);
+      console.error("[publishQueue] write failed:", e && e.code);
       setSync(false, (e && e.code) || "error");
       if (retries < 3) { retries++; clearTimeout(retryTimer); retryTimer = setTimeout(publishQueue, 3000); }
     });
   };
-  store._unsub.queueRetry = () => clearTimeout(retryTimer);
-  store._unsub.queueCenter = onSnapshot(doc(db, "centers", store.profile.centerId), (snap) => {
+  const stopPublishing = (e) => {
+    if (!current()) return;
+    listenerFailed = true;
+    latestDocs = null;
+    clearTimeout(retryTimer);
+    setSync(false, e?.code || "error");
+    paint("center-queue", `<div class="alert danger" role="alert">${esc(t("queue_read_failed"))}</div>`);
+  };
+  store._unsub.queueRetry = () => { disposed = true; clearTimeout(retryTimer); };
+  store._unsub.queueCenter = onSnapshot(doc(db, "centers", centerId), (snap) => {
+    if (!current() || listenerFailed) return;
     latestCenter = snap.exists() ? snap.data() : null;
+    if (latestCenter?.govStatus !== "active") { clearTimeout(retryTimer); lastSig = null; }
     publishQueue();
-  }, (e) => { console.error("[publishQueue] center listener error:", e && e.code, e && e.message); publishQueue(); });
+  }, stopPublishing);
 
   store._unsub.queue = onSnapshot(q1, (qs) => {
+    if (!current() || listenerFailed) return;
     latestDocs = qs.docs;
     publishQueue();
     if (qs.empty) { paint("center-queue", emptyState("users", t("no_queue"), t("no_queue_desc"))); return; }
@@ -2156,7 +2318,7 @@ function subscribeCenterQueue() {
     const tokensByAttr = qs.docs.reduce((m, d) => { m[d.id] = { id: d.id, ...d.data() }; return m; }, {});
     document.querySelectorAll("[data-serve]").forEach((b) => b.addEventListener("click", () => centerMarkServed(b.dataset.serve, tokensByAttr[b.dataset.serve])));
     document.querySelectorAll("[data-noshow]").forEach((b) => b.addEventListener("click", () => centerMarkNoShow(b.dataset.noshow)));
-  }, () => paint("center-queue", emptyState("users", t("no_queue"), t("no_queue_desc"))));
+  }, stopPublishing);
 }
 
 /* ---- Center: serve / no-show — direct Firestore (Spark plan, no Cloud Functions) ----
@@ -2408,11 +2570,16 @@ async function centerMarkNoShow(tokenId) {
    access (by design — see firestore.rules), so the farmer's name here is
    plain text the center operator types in, not a linked farmer record. */
 async function openAddLocalPurchase() {
+  const ownerUid = store.user?.uid, centerId = store.profile?.centerId;
+  const sameContext = () => !!ownerUid && !!centerId &&
+    store.user?.uid === ownerUid && store.profile?.centerId === centerId;
+  if (!sameContext()) { showToast(t("session_expired")); return; }
   let center;
   try {
-    const snap = await fsRead(doc(db, "centers", store.profile.centerId));
+    const snap = await fsRead(doc(db, "centers", centerId));
     center = snap.exists() ? snap.data() : null;
-  } catch (_) { showToast(t("network_error")); return; }
+  } catch (_) { if (sameContext()) showToast(t("network_error")); return; }
+  if (!sameContext()) return;
   if (!center) { showToast(t("err_unknown")); return; }
   const accepted = Array.isArray(center.acceptedCrops) ? center.acceptedCrops.filter((c) => typeof c === "string" && c) : [];
   const cropOptions = accepted.map((code) => `<option value="${esc(code)}">${esc(cropName(code))}</option>`).join("");
@@ -2446,27 +2613,53 @@ async function openAddLocalPurchase() {
       };
       box.addEventListener("input", recompute);
       let lookupTimer = null;
+      let lookupGeneration = 0;
       const mobileInput = box.querySelector("#lp-mobile");
       const statusEl = box.querySelector("#lp-link-status");
       const nameInput = box.querySelector("#lp-farmer");
+      // A manually typed name is an explicit choice; a delayed network
+      // response must not replace it with a registered person's identity.
+      nameInput.addEventListener("input", () => {
+        if (nameInput.readOnly) return;
+        ++lookupGeneration;
+        clearTimeout(lookupTimer);
+        linkedFarmer = null;
+        statusEl.textContent = "";
+      });
       mobileInput.addEventListener("input", () => {
+        const generation = ++lookupGeneration;
+        // Clear only a name supplied by a prior lookup; preserve manual names.
+        if (linkedFarmer) nameInput.value = "";
         linkedFarmer = null;
         statusEl.textContent = "";
         nameInput.readOnly = false;
         clearTimeout(lookupTimer);
         const mobile = mobileInput.value.trim();
         if (!/^[6-9]\d{9}$/.test(mobile)) return;
+        const isCurrent = () => sameContext() && generation === lookupGeneration &&
+          box.isConnected && mobileInput.value.trim() === mobile;
         lookupTimer = setTimeout(async () => {
+          if (!isCurrent()) return;
           try {
             // Single-result query, exact mobile match — a narrow lookup the
             // rules permit for a center (request.query.limit <= 1), never a
             // browsable farmer directory.
             const q1 = query(collection(db, "farmers"), where("mobile", "==", mobile), limit(1));
             const qs = await withTimeout(getDocs(q1), OP_TIMEOUT_MS);
+            // Clearing the timeout cannot cancel a lookup that already started.
+            if (!isCurrent()) return;
             if (!qs.empty) {
-              const fd = qs.docs[0];
-              linkedFarmer = { id: fd.id, name: fd.data().name, mobile: fd.data().mobile };
-              nameInput.value = fd.data().name || "";
+              const fd = qs.docs[0], farmer = fd.data();
+              if (typeof fd.id !== "string" || !fd.id ||
+                  !farmer || farmer.mobile !== mobile ||
+                  typeof farmer.name !== "string" || !farmer.name.trim()) {
+                // Never attach a missing/mismatched identity to a purchase.
+                statusEl.textContent = t("lp_farmer_not_found");
+                statusEl.className = "tiny muted";
+                return;
+              }
+              linkedFarmer = { id: fd.id, name: farmer.name.trim(), mobile };
+              nameInput.value = linkedFarmer.name;
               nameInput.readOnly = true;
               statusEl.textContent = t("lp_farmer_linked");
               statusEl.className = "tiny";
@@ -2492,6 +2685,7 @@ async function openAddLocalPurchase() {
       return null;
     },
     onConfirm: async (d) => {
+      if (!sameContext()) { showToast(t("session_expired")); return; }
       try {
         if (navigator.onLine === false) throw ksError("unavailable", "browser reports offline");
         const amount = roundMoney(d.quantity * d.rate);
@@ -2499,7 +2693,7 @@ async function openAddLocalPurchase() {
         await withTimeout(setDoc(ref, {
           ...(linkedFarmer ? { farmerId: linkedFarmer.id, farmerMobile: linkedFarmer.mobile } : {}),
           farmerName: d.farmerName,
-          centerId: store.profile.centerId,
+          centerId,
           centerName: center.centerName,
           crop: d.crop,
           quantity: d.quantity,
@@ -2509,21 +2703,28 @@ async function openAddLocalPurchase() {
           purchaseDate: serverTimestamp(),
           createdAt: serverTimestamp(),
         }), OP_TIMEOUT_MS);
-        showToast(t("saved"));
+        if (sameContext()) showToast(t("saved"));
       } catch (e) {
         console.error("[openAddLocalPurchase] error.code:", e && e.code, "| message:", e && e.message);
-        showToast(t(simpleErrorKey(e)));
+        if (sameContext()) showToast(t(simpleErrorKey(e)));
       }
     },
   });
 }
 
 function subscribeCenterCapacity() {
-  store._unsub.center = onSnapshot(doc(db, "centers", store.profile.centerId), (snap) => {
+  const scope = signedLocationScope("center");
+  if (!scope.current() || store.centerTab !== "capacity") return;
+  store._unsub.center?.();
+  let disposed = false, unsubscribe = null;
+  const current = () => !disposed && scope.current() && store.centerTab === "capacity";
+  store._unsub.center = () => { disposed = true; unsubscribe?.(); };
+  unsubscribe = onSnapshot(doc(db, "centers", scope.centerId), (snap) => {
+    if (!current()) return;
     const c = snap.exists() ? snap.data() : {};
     store.profile.centerName = c.centerName || store.profile.centerName;
     const govActive = c.govStatus === "active";
-    const hasLoc = typeof c.latitude === "number" && typeof c.longitude === "number";
+    const hasLoc = validLocationCoordinates(c.latitude, c.longitude);
     paint("center-capacity", `<div class="grid-2">
       <div class="card"><div class="row gap-s"><span>${t("gov_capacity_label")}</span><span class="spacer"></span>
         <b>${c.capacity != null ? `${c.capacity} ${t("quintal_per_day")}` : "—"}</b></div>
@@ -2554,19 +2755,22 @@ function subscribeCenterCapacity() {
     // never on Government's behalf during registration (item 13).
     const shareBtn = document.getElementById("center-share-location");
     if (shareBtn) shareBtn.addEventListener("click", async () => {
+      const locationCurrent = () => current() && mountedLocationControl("center-share-location", shareBtn);
+      if (!locationCurrent() || shareBtn.disabled) return;
       shareBtn.disabled = true;
       const loc = await tryGetLocation();
-      shareBtn.disabled = false;
-      if (!loc) { showToast(t("location_denied")); return; }
+      if (!locationCurrent()) return;
+      if (!loc) { shareBtn.disabled = false; showToast(t("location_denied")); return; }
       try {
-        await updateDoc(doc(db, "centers", store.profile.centerId), { latitude: loc.latitude, longitude: loc.longitude });
-        showToast(t("location_shared"));
+        await updateDoc(doc(db, "centers", scope.centerId), { latitude: loc.latitude, longitude: loc.longitude });
+        if (locationCurrent()) showToast(t("location_shared"));
       } catch (e) {
-        console.error("[center-share-location] error.code:", e && e.code, "| message:", e && e.message);
+        if (!locationCurrent()) return;
+        console.error("[center-share-location] error.code:", e && e.code);
         showToast(t("network_error"));
-      }
+      } finally { if (locationCurrent()) shareBtn.disabled = false; }
     });
-  }, () => paint("center-capacity", emptyState("building", t("center_status"), t("network_error"))));
+  }, () => { if (current()) paint("center-capacity", emptyState("building", t("center_status"), t("network_error"))); });
 }
 
 function subscribeCenterNotif() {
@@ -3288,7 +3492,7 @@ function wireGovRegister() {
   // browser live-location permission on the Center's behalf. (The
   // Center shares its own live location itself, from its own
   // dashboard — see wireCenterShareLocation.)
-  wireLocationSelects(document, (level, value) => {
+  wireLocationSelects(form, (level, value) => {
     const d = store.centerRegisterData;
     if (level === "state") { d.stateCode = value; d.districtCode = null; d.blockCode = null; d.villageCode = null; }
     else if (level === "district") { d.districtCode = value; d.blockCode = null; d.villageCode = null; }
@@ -3306,6 +3510,10 @@ function wireGovRegister() {
     e.preventDefault();
     const f = form;
     clearFormErrors(f);
+    if (!locationAdapter.isReady() || !cropsAdapter.isReady()) {
+      showAuthError(f, t(locationAdapter.hasFailed() || cropsAdapter.hasFailed() ? "reference_load_failed" : "loading"));
+      return;
+    }
     const centerCode = f.centerCode.value.trim().toUpperCase();
     const mobile = f.mobile.value.trim();
     const adminId = f.adminId.value.trim().toLowerCase();
@@ -3472,6 +3680,7 @@ function demoPushNotif(list, text) {
 }
 
 function enterDemo(role) {
+  authProfileGeneration++;
   DEMO_STATE = freshDemoState();
   store.demoActive = true;
   store.demoRole = role;
@@ -3612,10 +3821,10 @@ function wireDemoFarmer() {
       id: "DT" + Date.now(), centerId: center.id, centerName: center.name,
       queuePosition: DEMO_STATE.centerQueue.length + 1, estWait: center.estWait,
     };
-    demoPushNotif(DEMO_STATE.farmerNotifs, t("demo_notif_booked").replace("{center}", center.name));
-    showToast(t("saved"));
+    demoPushNotif(DEMO_STATE.farmerNotifs, t("demo_notif_booked").replace("{center}", () => center.name));
     store.demoTab = "token";
     paintScreen();
+    showToast(t("saved"));
   }));
   const advance = document.getElementById("demo-advance-queue");
   if (advance) advance.addEventListener("click", () => {
@@ -3628,8 +3837,8 @@ function wireDemoFarmer() {
     if (!tok) return;
     DEMO_STATE.farmerToken = null;
     demoPushNotif(DEMO_STATE.farmerNotifs, t("demo_notif_cancelled"));
-    showToast(t("saved"));
     paintScreen();
+    showToast(t("saved"));
   });
 }
 
@@ -3662,7 +3871,7 @@ function demoCenterCapacity() {
     <div class="card">
       <div class="field"><label for="dp-crop">${t("demo_crop")}</label><input id="dp-crop" value="गेहूँ"></div>
       <div class="field"><label for="dp-weight">${t("demo_weight")}</label><input id="dp-weight" inputmode="decimal" value="10"></div>
-      <div class="field"><label for="dp-rate">${t("demo_rate")}</label><input id="dp-rate" inputmode="numeric" value="2200"></div>
+      <div class="field"><label for="dp-rate">${t("demo_rate")}</label><input id="dp-rate" inputmode="decimal" value="2200"></div>
       <button class="btn" id="demo-add-purchase">${t("demo_add_purchase")}</button>
     </div>`;
 }
@@ -3678,18 +3887,19 @@ function wireDemoCenter() {
     if (!tk) return;
     DEMO_STATE.centerQueue = DEMO_STATE.centerQueue.filter((x) => x.id !== tk.id);
     DEMO_STATE.centerServedCount++;
-    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_notif_served").replace("{center}", esc(tk.name)));
+    // Store literal labels; the notification view escapes them once.
+    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_center_notif_served").replace("{farmer}", () => tk.name));
     if (DEMO_STATE.farmerToken) { DEMO_STATE.farmerToken = null; }
-    showToast(t("saved"));
     paintScreen();
+    showToast(t("saved"));
   }));
   document.querySelectorAll("[data-demo-noshow]").forEach((b) => b.addEventListener("click", () => {
     const tk = DEMO_STATE.centerQueue.find((x) => x.id === b.dataset.demoNoshow);
     if (!tk) return;
     DEMO_STATE.centerQueue = DEMO_STATE.centerQueue.filter((x) => x.id !== tk.id);
-    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_notif_noshow").replace("{center}", esc(tk.name)));
-    showToast(t("saved"));
+    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_center_notif_noshow").replace("{farmer}", () => tk.name));
     paintScreen();
+    showToast(t("saved"));
   }));
   const toggle = document.getElementById("demo-toggle-status");
   if (toggle) toggle.addEventListener("click", () => {
@@ -3698,14 +3908,34 @@ function wireDemoCenter() {
   });
   const addPurchase = document.getElementById("demo-add-purchase");
   if (addPurchase) addPurchase.addEventListener("click", () => {
-    const crop = document.getElementById("dp-crop").value.trim() || "गेहूँ";
-    const weight = Number(document.getElementById("dp-weight").value) || 0;
-    const rate = Number(document.getElementById("dp-rate").value) || 0;
-    const amount = weight * rate;
+    const cropInput = document.getElementById("dp-crop");
+    const weightInput = document.getElementById("dp-weight");
+    const rateInput = document.getElementById("dp-rate");
+    [cropInput, weightInput, rateInput].forEach((input) => input.removeAttribute("aria-invalid"));
+    const invalid = (input, key) => {
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      showToast(t(key));
+    };
+    const crop = cropInput.value.trim();
+    const weight = parsePositive2dp(weightInput.value, MAX_QTY_QUINTAL);
+    const rate = parsePositive2dp(rateInput.value, MAX_RATE_PER_QUINTAL);
+    if (!crop) return invalid(cropInput, "field_required");
+    if (weight == null) return invalid(weightInput, "err_invalid_input");
+    if (rate == null) return invalid(rateInput, "err_invalid_input");
+    // Both validated inputs have at most two decimals. Their scaled product
+    // stays within safe integer range (5e12 at the configured maxima), so
+    // round half-paisa up without floating multiplication near a half tie.
+    const hundredthsProduct = Math.round(weight * 100) * Math.round(rate * 100);
+    const amount = Math.floor((hundredthsProduct + 50) / 100) / 100;
+    if (amount <= 0) return invalid(weightInput, "demo_err_amount_min");
     DEMO_STATE.centerPurchases.unshift({ crop, weight, rate, amount });
-    demoPushNotif(DEMO_STATE.centerNotifs, t("demo_notif_purchase").replace("{crop}", esc(crop)).replace("{amount}", amount.toLocaleString("en-IN")));
-    showToast(t("saved"));
+    // Keep the data as text; the notification renderer escapes it once.
+    const message = t("demo_notif_purchase").replace(/\{(crop|amount)\}/g, (_, key) =>
+      key === "crop" ? crop : amount.toLocaleString("en-IN"));
+    demoPushNotif(DEMO_STATE.centerNotifs, message);
     paintScreen();
+    showToast(t("saved"));
   });
 }
 
@@ -3759,8 +3989,8 @@ function wireDemoGov() {
     if (!c) return;
     c.govStatus = c.govStatus === "active" ? "inactive" : "active";
     if (c.govStatus === "inactive") c.status = "closed";
-    showToast(t("saved"));
     paintScreen();
+    showToast(t("saved"));
   }));
 }
 
@@ -3786,6 +4016,8 @@ function paintScreen() {
 function mount() { paintScreen(); if (["farmer", "center", "gov"].includes(store.screen)) attachRoleListeners(); }
 
 function wireScreen() {
+  wireReferenceRetry("location");
+  wireReferenceRetry("crops");
   document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
   if (store.demoActive) { wireDemoShell(); return; }
   if (store.screen === "login") {
@@ -3804,7 +4036,7 @@ function wireScreen() {
     const form = document.getElementById("signup-form");
     if (form) { form.addEventListener("submit", signupNext); wirePasswordToggles(form); }
     if (store.signupStep === 2) {
-      wireLocationSelects(document, (level, value) => {
+      wireLocationSelects(form, (level, value) => {
         const d = store.signupData;
         if (level === "state") { d.stateCode = value; d.districtCode = null; d.blockCode = null; d.villageCode = null; }
         else if (level === "district") { d.districtCode = value; d.blockCode = null; d.villageCode = null; }
@@ -3828,7 +4060,7 @@ function wireScreen() {
     const form = document.getElementById("google-complete-form");
     if (form) form.addEventListener("submit", googleCompleteNext);
     if (store.googleStep === 2) {
-      wireLocationSelects(document, (level, value) => {
+      wireLocationSelects(form, (level, value) => {
         const d = store.googleData;
         if (level === "state") { d.stateCode = value; d.districtCode = null; d.blockCode = null; d.villageCode = null; }
         else if (level === "district") { d.districtCode = value; d.blockCode = null; d.villageCode = null; }
