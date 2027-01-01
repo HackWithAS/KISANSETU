@@ -27,6 +27,22 @@ function validData(json) {
   });
 }
 
+// ready() is coalesced and may expose the resolved reference snapshot.
+// Freeze nested records too, so a caller cannot change validated selection
+// keys while other screens are using them. Public getters return new rows.
+function freezeReference(json) {
+  const pending = [json];
+  const seen = new WeakSet();
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    Object.freeze(value);
+    for (const child of Object.values(value)) pending.push(child);
+  }
+  return json;
+}
+
 function load() {
   if (loadPromise) return loadPromise;
   failed = false;
@@ -38,8 +54,8 @@ function load() {
     })
     .then((json) => {
       if (!validData(json)) throw new Error("Invalid reference data");
-      raw = json;
-      return json;
+      raw = freezeReference(json);
+      return raw;
     })
     .catch((err) => {
       raw = null;

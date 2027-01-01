@@ -231,3 +231,44 @@ test("crops: malformed category translations fail safely; missing own label uses
     assert.equal(calls, 3);
   } finally { globalThis.fetch = original; }
 });
+
+test("location: a resolved ready snapshot cannot invalidate approved selection keys", async () => {
+  const adapter = await loadModule("location");
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => response(fixture("locations"));
+  try {
+    const snapshot = await adapter.ready();
+    const state = snapshot.development_sample.state;
+    const district = state.districts[0];
+    const block = district.blocks[0];
+    const key = district.code, blockCode = block.code;
+    assert.throws(() => { district.code = "conflicting"; }, TypeError);
+    assert.throws(() => { district.blocks.push({code:"invented",name_en:"Unverified"}); }, TypeError);
+    assert.throws(() => { state.districts.length=0; }, TypeError);
+    assert.equal(adapter.getDistricts(state.code)[0].code, key);
+    assert.equal(adapter.getBlocks(key)[0].code, blockCode);
+    const rendered = adapter.getDistricts(state.code);
+    rendered[0].code = "display-only";
+    assert.equal(adapter.getDistricts(state.code)[0].code, key);
+    assert.equal(await adapter.ready(), snapshot);
+  } finally { globalThis.fetch = original; }
+});
+
+test("crops: a resolved ready snapshot cannot mutate validated crop keys or translations", async () => {
+  const adapter = await loadModule("crops");
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => response(fixture("crops"));
+  try {
+    const snapshot = await adapter.ready();
+    const key = snapshot.crops[0].id;
+    const group = adapter.getCropsByCategory()[0];
+    assert.throws(() => { snapshot.crops[0].id="unvalidated"; }, TypeError);
+    assert.throws(() => { snapshot.crops.push(null); }, TypeError);
+    assert.throws(() => { snapshot.category_translations[group.category]="unvalidated"; }, TypeError);
+    assert.equal(adapter.getCrops()[0].code,key);
+    assert.equal(adapter.getCropsByCategory()[0].categoryHi,group.categoryHi);
+    group.crops[0].code="display-only";
+    assert.equal(adapter.getCropsByCategory()[0].crops[0].code,key);
+    assert.equal(await adapter.ready(),snapshot);
+  } finally { globalThis.fetch = original; }
+});
