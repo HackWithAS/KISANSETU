@@ -690,8 +690,17 @@ function govEmail(officialId) { return `${officialId.trim().toLowerCase()}@g.kis
 // to submit.
 let pendingLoginRole = null;
 let profileProvisioningUid = null;
+let authProfileGeneration = 0;
 
 onAuthStateChanged(auth, async (user) => {
+  // A queued callback or slow profile read may belong to a previous Auth
+  // event. Never let it publish a dashboard or sign out the newer account.
+  const uid = user?.uid ?? null;
+  if ((auth.currentUser?.uid ?? null) !== uid) return;
+  const generation = ++authProfileGeneration;
+  const current = () => generation === authProfileGeneration
+    && (auth.currentUser?.uid ?? null) === uid
+    && !store.demoActive && store.screen !== "forgot";
   // Demo Mode is fully isolated from Firebase: whatever this listener is
   // about to do (read Firestore, change store.screen) never runs while a
   // demo is open, so it can never overwrite demo state or leak a real
@@ -706,7 +715,15 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   detachAllListeners();
-  if (!user) { store.user = null; store.profile = null; store.screen = "login"; mount(); return; }
+  // The modal root sits outside the screen container. Remove stale
+  // session-owned details and actions before switching identities.
+  store.modal = null; store.accountOpen = false;
+  paint("modal-root", "");
+  if (!user) {
+    store.user = null; store.profile = null; store.googleProfile = null;
+    store.forcePasswordChange = false;
+    store.screen = "login"; mount(); return;
+  }
 
   // Prevent the Auth listener from racing the two Firestore profile writes
   // performed immediately after new-account creation.
@@ -715,11 +732,19 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
+  // Retire a previous role screen and its profile while checking the
+  // current identity. The signup provisioning branch above is unchanged.
+  const priorRoleScreen = ["farmer", "center", "gov", "forcePassword", "googleComplete"].includes(store.screen);
+  store.user = null; store.profile = null; store.googleProfile = null;
+  store.forcePasswordChange = false;
+  if (priorRoleScreen) { store.screen = "loading"; mount(); }
+  const requestedRole = pendingLoginRole;
   try {
     const snap = await getDoc(doc(db, "users", user.uid));
+    if (!current() || profileProvisioningUid === uid) return;
     if (!snap.exists()) {
       const isGoogle = user.providerData.some((p) => p.providerId === "google.com");
-      if (isGoogle && (pendingLoginRole === null || pendingLoginRole === "farmer")) {
+      if (isGoogle && (requestedRole === null || requestedRole === "farmer")) {
         store.user = user;
         store.googleProfile = { uid: user.uid, name: user.displayName || "", email: user.email || "", photo: user.photoURL || "" };
         store.screen = "googleComplete";
@@ -728,20 +753,21 @@ onAuthStateChanged(auth, async (user) => {
         return;
       }
       pendingLoginRole = null;
-      store.user = user; store.screen = "login"; mount(); return;
+      store.screen = "login"; mount(); return;
     }
 
     const profile = snap.data();
-    if (pendingLoginRole && profile.role !== pendingLoginRole) {
+    if (requestedRole && profile.role !== requestedRole) {
       pendingLoginRole = null;
-      await signOut(auth);
-      store.screen = "login";
       store.crossRoleLoginError = true;
-      mount();
+      // The null-user Auth event owns the signed-out screen. Do not route
+      // after await, which could replace a new session's dashboard.
+      await signOut(auth);
       return;
     }
 
     pendingLoginRole = null;
+    store.crossRoleLoginError = false;
     store.user = user; store.profile = profile;
     store.lang = store.profile.language || store.lang;
     store.theme = store.profile.theme || store.theme;
@@ -750,7 +776,9 @@ onAuthStateChanged(auth, async (user) => {
     store.screen = store.forcePasswordChange ? "forcePassword" : store.profile.role;
     mount();
   } catch (e) {
+    if (!current() || profileProvisioningUid === uid) return;
     pendingLoginRole = null;
+    store.user = null; store.profile = null;
     store.screen = "login"; mount();
   }
 });
@@ -1206,9 +1234,9 @@ function wireLoginForm() {
   const handlers = { farmer: handleFarmerLogin, center: handleCenterLogin, gov: handleGovLogin };
   form.addEventListener("submit", handlers[store.authTab]);
   const goForgot = document.getElementById("go-forgot");
-  if (goForgot) goForgot.addEventListener("click", () => { store.screen = "forgot"; store.forgotStep = "identify"; paintScreen(); });
+  if (goForgot) goForgot.addEventListener("click", () => { authProfileGeneration++; store.screen = "forgot"; store.forgotStep = "identify"; paintScreen(); });
   const goSignup = document.getElementById("go-signup");
-  if (goSignup) goSignup.addEventListener("click", () => { store.screen = "signup"; store.signupStep = 1; paintScreen(); });
+  if (goSignup) goSignup.addEventListener("click", () => { authProfileGeneration++; store.screen = "signup"; store.signupStep = 1; paintScreen(); });
   const goGoogle = document.getElementById("go-google");
   if (goGoogle) goGoogle.addEventListener("click", handleGoogleLogin);
   const refresh = document.getElementById("captcha-refresh");
@@ -3652,6 +3680,7 @@ function demoPushNotif(list, text) {
 }
 
 function enterDemo(role) {
+  authProfileGeneration++;
   DEMO_STATE = freshDemoState();
   store.demoActive = true;
   store.demoRole = role;
