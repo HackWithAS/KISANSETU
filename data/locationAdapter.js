@@ -63,12 +63,23 @@ function freezeReference(json) {
 function load() {
   if (loadPromise) return loadPromise;
   failed = false;
-  loadPromise = Promise.resolve()
-    .then(() => fetch("./data/locations.json"))
+  const controller = new AbortController();
+  let timer;
+  const request = Promise.resolve()
+    .then(() => fetch("./data/locations.json", {signal: controller.signal}))
     .then((r) => {
       if (!r.ok) throw new Error("Reference data request failed");
       return r.json();
-    })
+    });
+  // Bound both response headers and body decoding. Only the race winner
+  // may publish the validated snapshot even if a late request ignores abort.
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("Reference data request timed out"));
+      controller.abort();
+    }, 10000);
+  });
+  loadPromise = Promise.race([request, deadline])
     .then((json) => {
       if (!validData(json)) throw new Error("Invalid reference data");
       raw = freezeReference(json);
@@ -79,7 +90,8 @@ function load() {
       failed = true;
       loadPromise = null;
       throw err;
-    });
+    })
+    .finally(() => clearTimeout(timer));
   return loadPromise;
 }
 

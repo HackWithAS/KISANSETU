@@ -272,3 +272,57 @@ test("crops: a resolved ready snapshot cannot mutate validated crop keys or tran
     assert.equal(await adapter.ready(),snapshot);
   } finally { globalThis.fetch = original; }
 });
+
+for (const [kind, name] of [["crops","crops"],["location","locations"]]) {
+  test(kind + ": network/body deadline restores retry and late response cannot replace ready data", async () => {
+    const a = await loadModule(kind);
+    const originalFetch = globalThis.fetch, originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
+    let serial = 0, attempts = 0, resolveOld;
+    const timers = new Map(), requests = [];
+    globalThis.setTimeout = (fn, ms) => { assert.equal(ms, 10000); timers.set(++serial, fn); return serial; };
+    globalThis.clearTimeout = id => timers.delete(id);
+    globalThis.fetch = async (_url, opts) => {
+      attempts++;
+      requests.push(opts?.signal);
+      if (attempts === 1) return new Promise(resolve => { resolveOld = resolve; });
+      return response(fixture(name));
+    };
+    try {
+      const old = a.ready();
+      const rejected = assert.rejects(old, /timed out/i);
+      await Promise.resolve(); await Promise.resolve();
+      assert.strictEqual(a.ready(), old);
+      assert.equal(timers.size, 1, "one bounded timeout must cover the coalesced read");
+      [...timers.values()][0]();
+      await rejected;
+      assert.equal(requests[0].aborted, true);
+      assert.equal(a.isReady(), false);
+      assert.equal(a.hasFailed(), true);
+      const newSnapshot = await a.ready();
+      assert.equal(attempts, 2);
+      assert.equal(timers.size, 0);
+      assert.equal(a.hasFailed(), false);
+      resolveOld(response(kind==="crops" ? {crops:[]} : {}));
+      await Promise.resolve();await Promise.resolve();await Promise.resolve();
+      assert.strictEqual(await a.ready(),newSnapshot);
+      assert.equal(a.isReady(), true);
+      // The timeout must also bound a response whose json() hangs.
+      const bodyAdapter=await loadModule(kind);
+      let finishBody;globalThis.fetch=async(_url,opts)=>{requests.push(opts.signal);return {ok:true,json:()=>new Promise(resolve=>{finishBody=resolve})}};
+      const bodyPending=bodyAdapter.ready();
+      const bodyRejected=assert.rejects(bodyPending,/timed out/i);
+      for(let i=0;i<6;i++)await Promise.resolve();
+      assert.equal(typeof finishBody,"function");
+      [...timers.values()][0]();
+      await bodyRejected;assert.equal(requests.at(-1).aborted,true);
+      finishBody(fixture(name));
+      await Promise.resolve();await Promise.resolve();
+      assert.equal(bodyAdapter.isReady(),false);
+      assert.equal(timers.size,0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.setTimeout = originalSet;
+      globalThis.clearTimeout = originalClear;
+    }
+  });
+}
